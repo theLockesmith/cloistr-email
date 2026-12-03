@@ -33,6 +33,17 @@ server {
         return 200 'window.__CLOISTR_CONFIG__={"relayUrl":"${CLOISTR_RELAY_URL}","blossomUrl":"${CLOISTR_BLOSSOM_URL}","discoveryUrl":"${CLOISTR_DISCOVERY_URL}","signerUrl":"${CLOISTR_SIGNER_URL}","appUrl":"${CLOISTR_APP_URL}","environment":"${CLOISTR_ENVIRONMENT}","baseDomain":"${CLOISTR_BASE_DOMAIN}"};';
     }
 
+    # Build identity written by buildVersionPlugin: the commit this image was
+    # built from, read by the fleet's deploy checks. no-store, or a cache would
+    # report the previous build after a rollout. A missing file is a 404, never
+    # the SPA's index.html with a 200, which a checker could misread as served.
+    location = /version.json {
+        access_log off;
+        default_type application/json;
+        add_header Cache-Control "no-store" always;
+        try_files $uri =404;
+    }
+
     # Vite's build output: every file name carries a content hash, so a file
     # never changes under its name. Cache it for a year. A missing asset is a
     # 404, not index.html: serving HTML as a stale script name breaks the page
