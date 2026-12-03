@@ -36,17 +36,26 @@ COPY nginx.conf.template /etc/nginx/templates/default.conf.template
 # so no root step is needed.
 RUN rm /etc/nginx/conf.d/default.conf
 
-# Production values as defaults: a deployment that sets nothing serves exactly
-# what production served before runtime config existed. Staging overrides these
-# at deploy time. The filter is load-bearing: without it envsubst would also
-# replace nginx's own $uri, $host and friends.
-ENV CLOISTR_RELAY_URL=wss://relay.cloistr.xyz \
-    CLOISTR_SIGNER_URL=https://signer.cloistr.xyz \
-    CLOISTR_BLOSSOM_URL=https://files.cloistr.xyz \
-    CLOISTR_DISCOVERY_URL=https://discover.cloistr.xyz \
-    CLOISTR_APP_URL=https://mail.cloistr.xyz \
-    CLOISTR_ENVIRONMENT=production \
-    CLOISTR_BASE_DOMAIN=cloistr.xyz \
+# Fail closed: the image carries NO environment's service hosts. Every
+# deployment (production and staging alike) supplies them through its
+# cloistr-config ConfigMap. A deployment that sets nothing serves a /config.js
+# with empty values, so the page shows a configuration error instead of quietly
+# talking to production. They are empty strings, not unset: envsubst leaves an
+# unset variable as a literal ${NAME} placeholder in the rendered page.
+#
+# CLOISTR_BACKEND_URL keeps a default because it is not an environment's host:
+# it is the bare in-namespace Service name, which 16-backend-host.envsh
+# qualifies with the pod's own namespace, so it is correct anywhere.
+#
+# The filter is load-bearing: without it envsubst would also replace nginx's
+# own $uri, $host and friends.
+ENV CLOISTR_RELAY_URL= \
+    CLOISTR_SIGNER_URL= \
+    CLOISTR_BLOSSOM_URL= \
+    CLOISTR_DISCOVERY_URL= \
+    CLOISTR_APP_URL= \
+    CLOISTR_ENVIRONMENT= \
+    CLOISTR_BASE_DOMAIN= \
     CLOISTR_BACKEND_URL=http://cloistr-email-backend \
     NGINX_ENTRYPOINT_LOCAL_RESOLVERS=1 \
     NGINX_ENVSUBST_FILTER="^(CLOISTR_|NGINX_LOCAL_RESOLVERS$)"
