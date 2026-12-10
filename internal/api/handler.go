@@ -135,6 +135,9 @@ func (h *Handler) AuthMiddleware(next http.Handler) http.Handler {
 		// Validate session
 		session, err := h.auth.ValidateSession(r.Context(), token)
 		if err != nil {
+			if h.sessionUnavailable(w, err) {
+				return
+			}
 			h.logger.Debug("Session validation failed", zap.Error(err))
 			errors.Unauthorized("AUTH_INVALID", "invalid or expired session").WriteResponse(w)
 			return
@@ -146,6 +149,17 @@ func (h *Handler) AuthMiddleware(next http.Handler) http.Handler {
 
 		next.ServeHTTP(w, r.WithContext(ctx))
 	})
+}
+
+// sessionUnavailable answers 503 and returns true when err says the session
+// could not be checked, as opposed to being invalid: a 401 signs the user out.
+func (h *Handler) sessionUnavailable(w http.ResponseWriter, err error) bool {
+	if !stderrors.Is(err, auth.ErrSessionLookupFailed) && !stderrors.Is(err, auth.ErrEndedCheckFailed) {
+		return false
+	}
+	h.logger.Warn("Session could not be checked", zap.Error(err))
+	errors.ServiceUnavailable("SESSION_CHECK_UNAVAILABLE", "cannot check the session right now, try again shortly", 30).WriteResponse(w)
+	return true
 }
 
 // getSession extracts session from request context

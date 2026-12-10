@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -76,6 +77,10 @@ type SessionStore interface {
 	// challenge cannot mint more than one session (TOCTOU-free).
 	ConsumeNIP46Challenge(ctx context.Context, challengeID string) (*ChallengeData, error)
 }
+
+// ErrSessionLookupFailed means the session store or the signer gave no answer,
+// so the session may well be valid: it must not be treated as signed out.
+var ErrSessionLookupFailed = errors.New("session lookup failed")
 
 // MaxSessionAge is how long after signing in a session may still be refreshed.
 // It matches the lifetime of the signer's own token.
@@ -695,15 +700,21 @@ func (h *NIP46Handler) lookupSession(ctx context.Context, token string) (session
 
 	session, err = h.sessionStore.GetSessionByToken(ctx, token)
 	if err != nil {
-		return nil, false, fmt.Errorf("session lookup failed: %w", err)
+		return nil, false, fmt.Errorf("%w: %w", ErrSessionLookupFailed, err)
 	}
 	if session != nil && session.ID == "" && session.Token != token {
 		session = nil // a record without an ID belongs only to the token it names
 	}
 	if session == nil {
 		// Redis miss — try the signer fallback if configured.
-		if s := h.validateSignerSession(ctx, token); s != nil {
+		s, err := h.validateSignerSession(ctx, token)
+		if s != nil {
 			return s, false, nil
+		}
+		// A token of our own that is not in the store is gone, whatever the
+		// state of the signer.
+		if err != nil && !isOwnToken(token) {
+			return nil, false, err
 		}
 		return nil, false, fmt.Errorf("invalid session token")
 	}
@@ -721,10 +732,11 @@ func (h *NIP46Handler) lookupSession(ctx context.Context, token string) (session
 // validateSignerSession forwards the token to the Cloistr signer service and,
 // on success, returns a transient Session (not stored in Redis).  Results are
 // cached in-memory for 2 minutes to avoid hammering the signer on every request.
-// Returns nil when signerURL is empty or the signer rejects the token.
-func (h *NIP46Handler) validateSignerSession(ctx context.Context, token string) *Session {
+// Returns nil when signerURL is empty or the signer rejects the token, and
+// ErrSessionLookupFailed when the signer gives no usable answer.
+func (h *NIP46Handler) validateSignerSession(ctx context.Context, token string) (*Session, error) {
 	if h.signerURL == "" || token == "" {
-		return nil
+		return nil, nil
 	}
 
 	cacheKey := token
@@ -740,7 +752,7 @@ func (h *NIP46Handler) validateSignerSession(ctx context.Context, token string) 
 			// Not now: the signer may have ended the token since it was
 			// confirmed, and a refresh must be able to tell.
 			CreatedAt: e.verified,
-		}
+		}, nil
 	}
 	h.sessionMu.RUnlock()
 
@@ -749,7 +761,7 @@ func (h *NIP46Handler) validateSignerSession(ctx context.Context, token string) 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, h.signerURL+"/api/v1/users/me", nil)
 	if err != nil {
 		h.logger.Warn("signer session: failed to build request", zap.Error(err))
-		return nil
+		return nil, ErrSessionLookupFailed
 	}
 	req.AddCookie(&http.Cookie{Name: h.cookieName, Value: token})
 	req.Header.Set("Authorization", "Bearer "+token)
@@ -759,12 +771,17 @@ func (h *NIP46Handler) validateSignerSession(ctx context.Context, token string) 
 	resp, err := h.httpClient.Do(req)
 	if err != nil {
 		h.logger.Warn("signer session: request failed", zap.Error(err))
-		return nil
+		return nil, ErrSessionLookupFailed
 	}
 	defer func() { _ = resp.Body.Close() }()
 
-	if resp.StatusCode != http.StatusOK {
-		return nil
+	switch resp.StatusCode {
+	case http.StatusOK:
+	case http.StatusUnauthorized, http.StatusForbidden, http.StatusNotFound:
+		return nil, nil
+	default:
+		h.logger.Warn("signer session: unexpected answer", zap.Int("status", resp.StatusCode))
+		return nil, ErrSessionLookupFailed
 	}
 
 	var body struct {
@@ -772,7 +789,7 @@ func (h *NIP46Handler) validateSignerSession(ctx context.Context, token string) 
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil || body.Pubkey == "" {
 		h.logger.Warn("signer session: invalid response body", zap.Error(err))
-		return nil
+		return nil, ErrSessionLookupFailed
 	}
 
 	now := time.Now()
@@ -790,7 +807,14 @@ func (h *NIP46Handler) validateSignerSession(ctx context.Context, token string) 
 		Token:     token,
 		ExpiresAt: expiry,
 		CreatedAt: verified,
-	}
+	}, nil
+}
+
+// isOwnToken reports whether token has the form of the tokens Email issues (see
+// generateSecureToken). The signer's are JWTs.
+func isOwnToken(token string) bool {
+	b, err := hex.DecodeString(token)
+	return err == nil && len(b) == 32
 }
 
 // min returns the smaller of a and b (Go 1.21+ has this built-in; kept local
