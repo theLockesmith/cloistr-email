@@ -24,8 +24,9 @@ import (
 
 // signerSessionEntry caches a signer-session token → pubkey resolution.
 type signerSessionEntry struct {
-	pubkey  string
-	expires time.Time
+	pubkey   string
+	verified time.Time // when the signer confirmed the token
+	expires  time.Time
 }
 
 // NIP46Handler manages NIP-46 authentication with nsecbunker
@@ -54,6 +55,9 @@ type NIP46Handler struct {
 	// InitiateNostrConnect posts a nostrconnect:// URI to this relay and waits
 	// for the signer to publish a kind-24133 ACK.
 	nostrConnectRelay string
+
+	// ended ends sessions the signer has ended. nil turns the check off.
+	ended *endedSessions
 }
 
 // SessionStore interface for managing sessions
@@ -179,6 +183,15 @@ func (h *NIP46Handler) WithAuthCookieName(name string) {
 // from main after construction.
 func (h *NIP46Handler) WithNostrConnectRelay(relayURL string) {
 	h.nostrConnectRelay = relayURL
+}
+
+// WithEndedSessions ends a user's sessions when the signer reports their
+// account deleted or signed out everywhere. Empty settings leave the check off.
+// Must be called before the handler is used.
+func (h *NIP46Handler) WithEndedSessions(signerInternalURL, secret string) {
+	if signerInternalURL != "" && secret != "" {
+		h.ended = newEndedSessions(signerInternalURL, secret, h.logger)
+	}
 }
 
 // ParseBunkerURL parses a bunker:// URL
@@ -632,29 +645,73 @@ func (h *NIP46Handler) VerifyAuthSignature(ctx context.Context, challengeID stri
 // the token is validated against the Cloistr signer /api/v1/users/me endpoint.
 // A transient in-memory-cached Session is returned; it is never persisted to
 // Redis so the existing write paths are untouched.
+//
+// A stored session the signer has ended is deleted and refused. Signer tokens
+// skip that check: the signer itself vouched for them within the cache time.
 func (h *NIP46Handler) ValidateSession(ctx context.Context, token string) (*Session, error) {
+	session, stored, err := h.lookupSession(ctx, token)
+	if err != nil {
+		return nil, err
+	}
+	if stored && h.ended != nil && h.ended.hasEnded(ctx, session) {
+		return nil, h.endSession(ctx, session)
+	}
+	return session, nil
+}
+
+// ValidateSessionForRefresh is ValidateSession for a session about to be
+// extended: it always asks the signer afresh, for signer tokens too, and
+// returns ErrEndedCheckFailed if the signer gives no answer.
+func (h *NIP46Handler) ValidateSessionForRefresh(ctx context.Context, token string) (*Session, error) {
+	session, _, err := h.lookupSession(ctx, token)
+	if err != nil || h.ended == nil {
+		return session, err
+	}
+	ended, err := h.ended.hasEndedNow(ctx, session)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrEndedCheckFailed, err)
+	}
+	if ended {
+		return nil, h.endSession(ctx, session)
+	}
+	return session, nil
+}
+
+// endSession deletes a session the signer has ended and returns the refusal.
+func (h *NIP46Handler) endSession(ctx context.Context, session *Session) error {
+	if session.ID != "" {
+		if err := h.sessionStore.DeleteSession(ctx, session.ID); err != nil {
+			h.logger.Warn("failed to delete ended session", zap.Error(err))
+		}
+	}
+	return fmt.Errorf("session ended by the signer")
+}
+
+// lookupSession resolves a token to an unexpired session. stored is false when
+// it came from the signer fallback rather than the session store.
+func (h *NIP46Handler) lookupSession(ctx context.Context, token string) (session *Session, stored bool, err error) {
 	h.logger.Debug("Validating session token")
 
-	session, err := h.sessionStore.GetSessionByToken(ctx, token)
+	session, err = h.sessionStore.GetSessionByToken(ctx, token)
 	if err != nil {
-		return nil, fmt.Errorf("session lookup failed: %w", err)
+		return nil, false, fmt.Errorf("session lookup failed: %w", err)
 	}
 	if session == nil {
 		// Redis miss — try the signer fallback if configured.
 		if s := h.validateSignerSession(ctx, token); s != nil {
-			return s, nil
+			return s, false, nil
 		}
-		return nil, fmt.Errorf("invalid session token")
+		return nil, false, fmt.Errorf("invalid session token")
 	}
 
 	// Check expiration
 	if time.Now().After(session.ExpiresAt) {
 		// Clean up expired session
 		_ = h.sessionStore.DeleteSession(ctx, session.ID)
-		return nil, fmt.Errorf("session expired")
+		return nil, false, fmt.Errorf("session expired")
 	}
 
-	return session, nil
+	return session, true, nil
 }
 
 // validateSignerSession forwards the token to the Cloistr signer service and,
@@ -672,12 +729,13 @@ func (h *NIP46Handler) validateSignerSession(ctx context.Context, token string) 
 	h.sessionMu.RLock()
 	if e, ok := h.sessionCache[cacheKey]; ok && time.Now().Before(e.expires) {
 		h.sessionMu.RUnlock()
-		now := time.Now()
 		return &Session{
 			UserID:    e.pubkey,
 			Token:     token,
 			ExpiresAt: e.expires,
-			CreatedAt: now,
+			// Not now: the signer may have ended the token since it was
+			// confirmed, and a refresh must be able to tell.
+			CreatedAt: e.verified,
 		}
 	}
 	h.sessionMu.RUnlock()
@@ -692,6 +750,8 @@ func (h *NIP46Handler) validateSignerSession(ctx context.Context, token string) 
 	req.AddCookie(&http.Cookie{Name: h.cookieName, Value: token})
 	req.Header.Set("Authorization", "Bearer "+token)
 
+	// Taken before asking, so an end during the call counts as later.
+	verified := time.Now()
 	resp, err := h.httpClient.Do(req)
 	if err != nil {
 		h.logger.Warn("signer session: request failed", zap.Error(err))
@@ -716,7 +776,7 @@ func (h *NIP46Handler) validateSignerSession(ctx context.Context, token string) 
 
 	// Populate in-memory cache.
 	h.sessionMu.Lock()
-	h.sessionCache[cacheKey] = signerSessionEntry{pubkey: body.Pubkey, expires: now.Add(2 * time.Minute)}
+	h.sessionCache[cacheKey] = signerSessionEntry{pubkey: body.Pubkey, verified: verified, expires: now.Add(2 * time.Minute)}
 	h.sessionMu.Unlock()
 
 	h.logger.Debug("signer session validated", zap.String("pubkey", body.Pubkey[:min(16, len(body.Pubkey))]+"..."))
@@ -725,7 +785,7 @@ func (h *NIP46Handler) validateSignerSession(ctx context.Context, token string) 
 		UserID:    body.Pubkey,
 		Token:     token,
 		ExpiresAt: expiry,
-		CreatedAt: now,
+		CreatedAt: verified,
 	}
 }
 

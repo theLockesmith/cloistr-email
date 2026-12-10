@@ -139,6 +139,8 @@ k8s/                        Kubernetes manifests
 | `NIP46_TIMEOUT` | `30s` | Auth timeout |
 | `MAIL_SIGNER_URL` | required | Cloistr signer, for session fallback |
 | `CLOISTR_AUTH_COOKIE_NAME` | `auth_token` | Signer session cookie. Only this name is read; an invalid name stops the server at startup |
+| `SIGNER_INTERNAL_URL` | - | Signer internal API. Ends Email sessions when the account is deleted or signed out everywhere. Set with the secret below, or neither |
+| `SIGNER_INTERNAL_API_SECRET` | - | Bearer secret for `SIGNER_INTERNAL_URL` |
 | `MAIL_NOSTRCONNECT_RELAY` | required | Relay for the signer-as-bunker bootstrap |
 | `CLOISTR_ME_URL` | required | cloistr-me internal API, for address verification |
 

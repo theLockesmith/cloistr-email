@@ -3,6 +3,7 @@ package config
 import (
 	"fmt"
 	"net/http"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -104,6 +105,12 @@ type Config struct {
 	// (CLOISTR_AUTH_COOKIE_NAME). Only this name is read and forwarded.
 	AuthCookieName string
 
+	// SignerInternalURL and SignerInternalAPISecret reach the signer's internal
+	// API, which reports when a user's sessions were ended. Both or neither:
+	// unset turns the check off. The secret must never be logged.
+	SignerInternalURL       string
+	SignerInternalAPISecret string
+
 	// NostrConnectRelay is the relay used for the signer-as-bunker bootstrap
 	// (Option D).  The server posts a nostrconnect:// URI to the signer, the
 	// signer publishes a kind-24133 ACK, and the server upgrades the session
@@ -121,6 +128,12 @@ type Config struct {
 func Load() (*Config, error) {
 	// Load .env file if it exists (for local development)
 	_ = godotenv.Load()
+
+	signerInternalURL := os.Getenv("SIGNER_INTERNAL_URL")
+	signerInternalSecret := os.Getenv("SIGNER_INTERNAL_API_SECRET")
+	if err := checkSignerInternal(signerInternalURL, signerInternalSecret); err != nil {
+		return nil, err
+	}
 
 	authCookieName := getEnv("CLOISTR_AUTH_COOKIE_NAME", DefaultAuthCookieName)
 	if err := (&http.Cookie{Name: authCookieName}).Valid(); err != nil {
@@ -188,6 +201,10 @@ func Load() (*Config, error) {
 		SignerURL:      getEnvRequired("MAIL_SIGNER_URL"),
 		AuthCookieName: authCookieName,
 
+		// Signer internal API (optional)
+		SignerInternalURL:       signerInternalURL,
+		SignerInternalAPISecret: signerInternalSecret,
+
 		// NostrConnect relay for signer-as-bunker bootstrap (Option D)
 		NostrConnectRelay: getEnvRequired("MAIL_NOSTRCONNECT_RELAY"),
 
@@ -197,6 +214,23 @@ func Load() (*Config, error) {
 		// Environment
 		Environment: getEnv("ENVIRONMENT", "development"),
 	}, nil
+}
+
+// checkSignerInternal requires both signer internal API settings or neither.
+// Errors name the setting and never include its value.
+func checkSignerInternal(rawURL, secret string) error {
+	switch {
+	case rawURL == "" && secret == "":
+		return nil
+	case rawURL == "":
+		return fmt.Errorf("SIGNER_INTERNAL_URL is not set but SIGNER_INTERNAL_API_SECRET is: set both or neither")
+	case secret == "":
+		return fmt.Errorf("SIGNER_INTERNAL_API_SECRET is not set but SIGNER_INTERNAL_URL is: set both or neither")
+	}
+	if u, err := url.Parse(rawURL); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return fmt.Errorf("SIGNER_INTERNAL_URL is not an http(s) URL")
+	}
+	return nil
 }
 
 // getEnv gets an environment variable with a default value

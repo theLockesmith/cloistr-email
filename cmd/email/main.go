@@ -87,6 +87,8 @@ func main() {
 	authHandler.WithSignerURL(cfg.SignerURL)
 	authHandler.WithAuthCookieName(cfg.AuthCookieName)
 	logger.Info("Signer session fallback enabled", zap.String("signer_url", cfg.SignerURL))
+	authHandler.WithEndedSessions(cfg.SignerInternalURL, cfg.SignerInternalAPISecret)
+	logger.Info("Signer ended-sessions check", zap.Bool("enabled", cfg.SignerInternalURL != ""))
 	// Option D: signer-as-bunker bootstrap relay.
 	authHandler.WithNostrConnectRelay(cfg.NostrConnectRelay)
 	logger.Info("NostrConnect relay configured", zap.String("relay", cfg.NostrConnectRelay))

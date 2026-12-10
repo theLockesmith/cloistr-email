@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	stderrors "errors"
 	"net/http"
 	"strings"
 	"time"
@@ -269,7 +270,8 @@ func (h *Handler) VerifyChallenge(w http.ResponseWriter, r *http.Request) {
 // is persisted, so the old token cannot be accepted after this call.
 //
 // Refused once auth.MaxSessionAge has passed since the user signed in, so a
-// session cannot be extended forever.
+// session cannot be extended forever. Refused too when the signer has ended the
+// session; if the signer cannot say, answers 503 and leaves the session as is.
 func (h *Handler) RefreshToken(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 
@@ -286,7 +288,11 @@ func (h *Handler) RefreshToken(w http.ResponseWriter, r *http.Request) {
 	}
 	oldToken := parts[1]
 
-	session, err := h.auth.ValidateSession(ctx, oldToken)
+	session, err := h.auth.ValidateSessionForRefresh(ctx, oldToken)
+	if stderrors.Is(err, auth.ErrEndedCheckFailed) {
+		errors.ServiceUnavailable("SIGNER_UNAVAILABLE", "cannot refresh the session right now, try again shortly", 30).WriteResponse(w)
+		return
+	}
 	if err != nil {
 		h.logger.Debug("RefreshToken: session validation failed", zap.Error(err))
 		errors.Unauthorized("AUTH_INVALID", "invalid or expired session").WriteResponse(w)
