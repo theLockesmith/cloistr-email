@@ -198,3 +198,27 @@ func TestRefreshOfSignerTokenKeepsOldSharedRecord(t *testing.T) {
 	require.NoError(t, err, "another user's refresh signed this one out")
 	assert.Equal(t, "pubkey-b", s.UserID)
 }
+
+// A stored record without an ID is valid only for the token it names.
+func TestRecordWithoutIDNeedsItsOwnToken(t *testing.T) {
+	h, store := newRefreshHandler(t)
+	for _, user := range []string{"a", "b"} {
+		seedRaw(t, store, map[string]any{
+			"id": "", "user_id": "pubkey-" + user, "token": "tok-" + user, "expires_at": time.Now().Add(time.Hour),
+		})
+	}
+	_, err := h.auth.ValidateSession(context.Background(), "tok-a")
+	assert.Error(t, err)
+	code, _ := refresh(h, "tok-a")
+	assert.Equal(t, http.StatusUnauthorized, code)
+
+	s, err := h.auth.ValidateSession(context.Background(), "tok-b")
+	require.NoError(t, err)
+	assert.Equal(t, "pubkey-b", s.UserID)
+	code, token := refresh(h, "tok-b")
+	require.Equal(t, http.StatusOK, code)
+	s, err = h.auth.ValidateSession(context.Background(), token)
+	require.NoError(t, err)
+	assert.Equal(t, "pubkey-b", s.UserID)
+	assert.NotEmpty(t, s.ID)
+}

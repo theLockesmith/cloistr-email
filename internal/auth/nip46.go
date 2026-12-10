@@ -628,6 +628,9 @@ func (h *NIP46Handler) ValidateSession(ctx context.Context, token string) (*Sess
 	if err != nil {
 		return nil, fmt.Errorf("session lookup failed: %w", err)
 	}
+	if session != nil && session.ID == "" && session.Token != token {
+		session = nil // a record without an ID belongs only to the token it names
+	}
 	if session == nil {
 		// Redis miss — try the signer fallback if configured.
 		if s := h.validateSignerSession(ctx, token); s != nil {
