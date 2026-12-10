@@ -231,11 +231,12 @@ func (h *Handler) VerifyChallenge(w http.ResponseWriter, r *http.Request) {
 
 	now := time.Now()
 	session := &auth.Session{
-		ID:        uuid.New().String(),
-		UserID:    event.PubKey,
-		Token:     token,
-		CreatedAt: now,
-		ExpiresAt: now.Add(24 * time.Hour),
+		ID:         uuid.New().String(),
+		UserID:     event.PubKey,
+		Token:      token,
+		CreatedAt:  now,
+		SignedInAt: now,
+		ExpiresAt:  now.Add(24 * time.Hour),
 	}
 
 	if err := h.sessions.SaveSession(ctx, session); err != nil {
@@ -266,6 +267,9 @@ func (h *Handler) VerifyChallenge(w http.ResponseWriter, r *http.Request) {
 // 24 hours. The old token is atomically invalidated: DeleteSession removes both
 // the session-by-ID key and the old token index in Redis before the new session
 // is persisted, so the old token cannot be accepted after this call.
+//
+// Refused once auth.MaxSessionAge has passed since the user signed in, so a
+// session cannot be extended forever.
 func (h *Handler) RefreshToken(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 
@@ -289,6 +293,17 @@ func (h *Handler) RefreshToken(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	now := time.Now()
+	if session.SignedInAt.IsZero() {
+		// Stored before sign-in times were kept, or a signer token with no
+		// Email session yet: the limit starts counting now.
+		session.SignedInAt = now
+	}
+	if now.Sub(session.SignedInAt) > auth.MaxSessionAge {
+		errors.Unauthorized("AUTH_INVALID", "session too old to refresh, sign in again").WriteResponse(w)
+		return
+	}
+
 	// Mint new token before touching storage.
 	newToken, err := csGenHex(32)
 	if err != nil {
@@ -307,8 +322,13 @@ func (h *Handler) RefreshToken(w http.ResponseWriter, r *http.Request) {
 
 	// Re-save session with rotated token and extended expiry.
 	// SaveSession writes a fresh `session:token:<newToken>` index.
+	if session.ID == "" {
+		// A signer token has no stored session, so no ID. Saving it under an
+		// empty ID would make every such user share one session record.
+		session.ID = uuid.New().String()
+	}
 	session.Token = newToken
-	session.ExpiresAt = time.Now().Add(24 * time.Hour)
+	session.ExpiresAt = now.Add(24 * time.Hour)
 
 	if err := h.sessions.SaveSession(ctx, session); err != nil {
 		h.logger.Error("RefreshToken: failed to save refreshed session", zap.Error(err))

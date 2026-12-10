@@ -70,6 +70,10 @@ type SessionStore interface {
 	ConsumeNIP46Challenge(ctx context.Context, challengeID string) (*ChallengeData, error)
 }
 
+// MaxSessionAge is how long after signing in a session may still be refreshed.
+// It matches the lifetime of the signer's own token.
+const MaxSessionAge = 30 * 24 * time.Hour
+
 // Session represents an authenticated session
 type Session struct {
 	ID        string    `json:"id"`
@@ -78,6 +82,9 @@ type Session struct {
 	Token     string    `json:"token"`
 	ExpiresAt time.Time `json:"expires_at"`
 	CreatedAt time.Time `json:"created_at"`
+	// SignedInAt is when the user signed in. Refreshing carries it over
+	// unchanged. Zero on sessions stored before the field existed.
+	SignedInAt time.Time `json:"signed_in_at"`
 }
 
 // ChallengeData stores challenge information for verification
@@ -437,12 +444,14 @@ func (h *NIP46Handler) handleConnectResponse(
 	h.mu.Unlock()
 
 	// Create authenticated session
+	now := time.Now()
 	session := &Session{
-		ID:        uuid.New().String(),
-		UserID:    userPubkey,
-		Token:     generateSecureToken(),
-		ExpiresAt: time.Now().Add(24 * time.Hour),
-		CreatedAt: time.Now(),
+		ID:         uuid.New().String(),
+		UserID:     userPubkey,
+		Token:      generateSecureToken(),
+		ExpiresAt:  now.Add(24 * time.Hour),
+		CreatedAt:  now,
+		SignedInAt: now,
 	}
 
 	// Save session
@@ -580,12 +589,14 @@ func (h *NIP46Handler) VerifyAuthSignature(ctx context.Context, challengeID stri
 	h.logger.Info("Signature verified", zap.String("pubkey", event.PubKey))
 
 	// Create session
+	now := time.Now()
 	session := &Session{
-		ID:        uuid.New().String(),
-		UserID:    event.PubKey,
-		Token:     generateSecureToken(),
-		ExpiresAt: time.Now().Add(24 * time.Hour),
-		CreatedAt: time.Now(),
+		ID:         uuid.New().String(),
+		UserID:     event.PubKey,
+		Token:      generateSecureToken(),
+		ExpiresAt:  now.Add(24 * time.Hour),
+		CreatedAt:  now,
+		SignedInAt: now,
 	}
 
 	if err := h.sessionStore.SaveSession(ctx, session); err != nil {
