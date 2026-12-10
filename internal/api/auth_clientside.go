@@ -4,7 +4,6 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
-	stderrors "errors"
 	"net/http"
 	"strings"
 	"time"
@@ -289,8 +288,7 @@ func (h *Handler) RefreshToken(w http.ResponseWriter, r *http.Request) {
 	oldToken := parts[1]
 
 	session, err := h.auth.ValidateSessionForRefresh(ctx, oldToken)
-	if stderrors.Is(err, auth.ErrEndedCheckFailed) {
-		errors.ServiceUnavailable("SIGNER_UNAVAILABLE", "cannot refresh the session right now, try again shortly", 30).WriteResponse(w)
+	if h.sessionUnavailable(w, err) {
 		return
 	}
 	if err != nil {
@@ -357,8 +355,8 @@ func (h *Handler) RefreshToken(w http.ResponseWriter, r *http.Request) {
 // TokenInfo handles GET /api/v1/auth/token-info.
 //
 // Returns token validity and metadata without requiring the AuthMiddleware.
-// Responds {valid:false} with 401 on any failure so the caller never needs to
-// distinguish between missing, malformed, or expired tokens.
+// Responds {valid:false} with 401 for a missing, malformed, or expired token,
+// and 503 when the session could not be checked.
 func (h *Handler) TokenInfo(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 
@@ -376,6 +374,9 @@ func (h *Handler) TokenInfo(w http.ResponseWriter, r *http.Request) {
 
 	session, err := h.auth.ValidateSession(ctx, token)
 	if err != nil {
+		if h.sessionUnavailable(w, err) {
+			return
+		}
 		h.logger.Debug("TokenInfo: invalid token", zap.Error(err))
 		h.respondJSON(w, http.StatusUnauthorized, csTokenInfoResponse{Valid: false})
 		return
