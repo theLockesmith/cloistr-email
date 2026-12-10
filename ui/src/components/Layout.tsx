@@ -10,7 +10,7 @@ import {
 } from '@cloistr/ui/components'
 import { useQuery } from '@tanstack/react-query'
 import { SIGNER_URL } from '../lib/serviceConfig'
-import { emailAPI } from '../lib/api'
+import { emailAPI, endServerSession } from '../lib/api'
 
 /**
  * Key for the desktop icons-only preference.
@@ -256,6 +256,7 @@ export default function Layout() {
             // auth apps, so unauthenticated users would have no visible prompt.
             onSignIn: () => navigate('/login'),
             onLogout: () => {
+              endServerSession()
               logout()
               navigate('/login')
             },
