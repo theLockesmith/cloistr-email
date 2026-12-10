@@ -14,6 +14,7 @@ import (
 
 	"git.aegis-hq.xyz/coldforge/cloistr-email/internal/config"
 	"git.aegis-hq.xyz/coldforge/cloistr-email/internal/encryption"
+	"git.aegis-hq.xyz/coldforge/cloistr-email/internal/logging"
 	"git.aegis-hq.xyz/coldforge/cloistr-email/internal/metrics"
 	"github.com/google/uuid"
 	"github.com/nbd-wtf/go-nostr"
@@ -1113,7 +1114,7 @@ func (h *NIP46Handler) GetUserPublicKey(ctx context.Context, userID string) (str
 
 // Logout invalidates a session and disconnects from bunker
 func (h *NIP46Handler) Logout(ctx context.Context, sessionID string) error {
-	h.logger.Debug("Logging out session", zap.String("session_id", sessionID))
+	h.logger.Debug("Logging out session", zap.String("session", logging.Hash(sessionID)))
 
 	session, err := h.sessionStore.GetSession(ctx, sessionID)
 	if err == nil && session != nil {

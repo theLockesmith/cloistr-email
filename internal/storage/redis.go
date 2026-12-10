@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"git.aegis-hq.xyz/coldforge/cloistr-email/internal/auth"
+	"git.aegis-hq.xyz/coldforge/cloistr-email/internal/logging"
 	"github.com/redis/go-redis/v9"
 	"go.uber.org/zap"
 )
@@ -59,10 +60,6 @@ const (
 
 // SaveSession saves a session to Redis
 func (s *RedisSessionStore) SaveSession(ctx context.Context, session *auth.Session) error {
-	s.logger.Debug("Saving session",
-		zap.String("id", session.ID),
-		zap.String("user_id", session.UserID))
-
 	// Serialize session to JSON
 	data, err := json.Marshal(session)
 	if err != nil {
@@ -89,13 +86,16 @@ func (s *RedisSessionStore) SaveSession(ctx context.Context, session *auth.Sessi
 		return fmt.Errorf("failed to save session token index: %w", err)
 	}
 
-	s.logger.Debug("Session saved successfully", zap.String("id", session.ID))
+	// Kept at info so production can show which sessions were stored, and when.
+	s.logger.Info("Session saved",
+		zap.String("session", logging.Hash(session.ID)),
+		zap.String("user", logging.Hash(session.UserID)))
 	return nil
 }
 
 // GetSession retrieves a session from Redis by ID
 func (s *RedisSessionStore) GetSession(ctx context.Context, sessionID string) (*auth.Session, error) {
-	s.logger.Debug("Getting session", zap.String("id", sessionID))
+	s.logger.Debug("Getting session", zap.String("session", logging.Hash(sessionID)))
 
 	key := sessionPrefix + sessionID
 	data, err := s.client.Get(ctx, key).Bytes()
@@ -134,7 +134,7 @@ func (s *RedisSessionStore) GetSessionByToken(ctx context.Context, token string)
 
 // DeleteSession removes a session from Redis
 func (s *RedisSessionStore) DeleteSession(ctx context.Context, sessionID string) error {
-	s.logger.Debug("Deleting session", zap.String("id", sessionID))
+	s.logger.Debug("Deleting session", zap.String("session", logging.Hash(sessionID)))
 
 	// First get the session to find the token
 	session, err := s.GetSession(ctx, sessionID)
@@ -154,7 +154,7 @@ func (s *RedisSessionStore) DeleteSession(ctx context.Context, sessionID string)
 		s.client.Del(ctx, tokenKey) // Ignore error for token cleanup
 	}
 
-	s.logger.Debug("Session deleted successfully", zap.String("id", sessionID))
+	s.logger.Debug("Session deleted successfully", zap.String("session", logging.Hash(sessionID)))
 	return nil
 }
 

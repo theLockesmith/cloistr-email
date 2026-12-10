@@ -11,6 +11,7 @@ import (
 
 	"git.aegis-hq.xyz/coldforge/cloistr-common/errors"
 	"git.aegis-hq.xyz/coldforge/cloistr-email/internal/auth"
+	"git.aegis-hq.xyz/coldforge/cloistr-email/internal/logging"
 	"github.com/google/uuid"
 	"github.com/nbd-wtf/go-nostr"
 	"go.uber.org/zap"
@@ -324,7 +325,8 @@ func (h *Handler) RefreshToken(w http.ResponseWriter, r *http.Request) {
 	// A signer token has no stored session, so no ID, and gets a new one: under
 	// an empty ID every such user would share one record. Earlier versions did
 	// that, so deleting the empty ID could sign out somebody else.
-	if session.ID == "" {
+	fromSignerToken := session.ID == ""
+	if fromSignerToken {
 		session.ID = uuid.New().String()
 	} else if err := h.sessions.DeleteSession(ctx, session.ID); err != nil {
 		h.logger.Error("RefreshToken: failed to delete old session", zap.Error(err))
@@ -343,7 +345,10 @@ func (h *Handler) RefreshToken(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	h.logger.Debug("Token refreshed", zap.String("user_id", session.UserID))
+	h.logger.Info("Session refreshed",
+		zap.String("session", logging.Hash(session.ID)),
+		zap.String("user", logging.Hash(session.UserID)),
+		zap.Bool("from_signer_token", fromSignerToken))
 
 	h.respondJSON(w, http.StatusOK, csRefreshResponse{
 		Token:     newToken,

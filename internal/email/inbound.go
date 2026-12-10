@@ -601,7 +601,6 @@ func (p *InboundProcessor) storeForRecipient(ctx context.Context, parsed *Parsed
 		zap.String("id", email.ID),
 		zap.String("from", parsed.From),
 		zap.String("to", recipient),
-		zap.String("subject", parsed.Subject),
 		zap.Bool("encrypted", parsed.IsEncrypted),
 		zap.Int("attachments", len(parsed.Attachments)),
 		zap.Bool("nostr_verified", email.NostrVerified))

@@ -144,6 +144,14 @@ k8s/                        Kubernetes manifests
 | `MAIL_NOSTRCONNECT_RELAY` | required | Relay for the signer-as-bunker bootstrap |
 | `CLOISTR_ME_URL` | required | cloistr-me internal API, for address verification |
 
+### Logging
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `LOG_LEVEL` | `info` | `debug`, `info`, `warn` or `error` |
+
+Pubkeys, email addresses and session IDs appear in logs as short hashes. A hash can only be compared with others from the same run of the same pod.
+
 ### Relay Preferences
 
 | Variable | Default | Description |

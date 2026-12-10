@@ -23,6 +23,7 @@ import (
 	"git.aegis-hq.xyz/coldforge/cloistr-email/internal/email"
 	"git.aegis-hq.xyz/coldforge/cloistr-email/internal/encryption"
 	"git.aegis-hq.xyz/coldforge/cloistr-email/internal/identity"
+	"git.aegis-hq.xyz/coldforge/cloistr-email/internal/logging"
 	"git.aegis-hq.xyz/coldforge/cloistr-email/internal/metrics"
 	"git.aegis-hq.xyz/coldforge/cloistr-email/internal/ratelimit"
 	"git.aegis-hq.xyz/coldforge/cloistr-email/internal/relays"
@@ -35,16 +36,14 @@ import (
 )
 
 func main() {
-	// Initialize logger
-	logger, err := zap.NewDevelopment()
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "Failed to initialize logger: %v\n", err)
-		os.Exit(1)
-	}
-	defer func() { _ = logger.Sync() }()
-
-	// Load configuration
+	// Load configuration first: it sets the log level.
 	cfg, err := config.Load()
+	level := "info"
+	if cfg != nil {
+		level = cfg.LogLevel
+	}
+	logger := logging.New(level, os.Stderr)
+	defer func() { _ = logger.Sync() }()
 	if err != nil {
 		logger.Fatal("Failed to load configuration", zap.Error(err))
 	}
@@ -593,7 +592,7 @@ func loggingMiddleware(logger *zap.Logger) func(http.Handler) http.Handler {
 			// Log the request
 			logger.Info("HTTP request",
 				zap.String("method", r.Method),
-				zap.String("path", r.RequestURI),
+				zap.String("path", r.URL.Path), // not the query: it can hold searches and addresses
 				zap.Int("status", wrapped.statusCode),
 				zap.Duration("duration", duration),
 				zap.String("remote_addr", r.RemoteAddr),
