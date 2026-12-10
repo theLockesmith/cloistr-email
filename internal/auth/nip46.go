@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"git.aegis-hq.xyz/coldforge/cloistr-email/internal/config"
 	"git.aegis-hq.xyz/coldforge/cloistr-email/internal/encryption"
 	"git.aegis-hq.xyz/coldforge/cloistr-email/internal/metrics"
 	"github.com/google/uuid"
@@ -44,6 +45,7 @@ type NIP46Handler struct {
 	// Unified-auth: validate tokens against the Cloistr signer service.
 	// Empty signerURL disables the fallback branch entirely.
 	signerURL    string
+	cookieName   string // the signer's session cookie
 	httpClient   *http.Client
 	sessionMu    sync.RWMutex
 	sessionCache map[string]signerSessionEntry
@@ -150,6 +152,7 @@ func NewNIP46Handler(
 		clientPrivateKey: clientPrivateKey,
 		clientPublicKey:  clientPubkey,
 		connections:      make(map[string]*BunkerConnection),
+		cookieName:       config.DefaultAuthCookieName,
 		httpClient:       &http.Client{Timeout: 5 * time.Second},
 		sessionCache:     make(map[string]signerSessionEntry),
 	}, nil
@@ -161,6 +164,14 @@ func NewNIP46Handler(
 // Setting an empty string disables the fallback (default behaviour).
 func (h *NIP46Handler) WithSignerURL(signerURL string) {
 	h.signerURL = signerURL
+}
+
+// WithAuthCookieName sets the cookie name the signer expects its session token
+// under. Empty keeps the default. Must be called before the handler is used.
+func (h *NIP46Handler) WithAuthCookieName(name string) {
+	if name != "" {
+		h.cookieName = name
+	}
 }
 
 // WithNostrConnectRelay sets the relay used for the Option D signer-as-bunker
@@ -672,13 +683,13 @@ func (h *NIP46Handler) validateSignerSession(ctx context.Context, token string) 
 	h.sessionMu.RUnlock()
 
 	// Call GET <signerURL>/api/v1/users/me with the token forwarded as both
-	// an auth_token cookie and an Authorization: Bearer header.
+	// the signer's session cookie and an Authorization: Bearer header.
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, h.signerURL+"/api/v1/users/me", nil)
 	if err != nil {
 		h.logger.Warn("signer session: failed to build request", zap.Error(err))
 		return nil
 	}
-	req.AddCookie(&http.Cookie{Name: "auth_token", Value: token})
+	req.AddCookie(&http.Cookie{Name: h.cookieName, Value: token})
 	req.Header.Set("Authorization", "Bearer "+token)
 
 	resp, err := h.httpClient.Do(req)

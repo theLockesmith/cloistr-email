@@ -85,6 +85,7 @@ func main() {
 	// Unified-auth slice 3: fall back to signer session validation when Redis
 	// misses. Both URLs are required by config.Load.
 	authHandler.WithSignerURL(cfg.SignerURL)
+	authHandler.WithAuthCookieName(cfg.AuthCookieName)
 	logger.Info("Signer session fallback enabled", zap.String("signer_url", cfg.SignerURL))
 	// Option D: signer-as-bunker bootstrap relay.
 	authHandler.WithNostrConnectRelay(cfg.NostrConnectRelay)

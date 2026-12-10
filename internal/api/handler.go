@@ -103,6 +103,14 @@ func (h *Handler) respondJSON(w http.ResponseWriter, status int, data interface{
 	}
 }
 
+// authCookieName is the only cookie name a signer session is read from.
+func (h *Handler) authCookieName() string {
+	if h.config == nil || h.config.AuthCookieName == "" {
+		return config.DefaultAuthCookieName
+	}
+	return h.config.AuthCookieName
+}
+
 // AuthMiddleware validates session tokens and injects user context
 func (h *Handler) AuthMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -117,7 +125,7 @@ func (h *Handler) AuthMiddleware(next http.Handler) http.Handler {
 				return
 			}
 			token = parts[1]
-		} else if c, err := r.Cookie("auth_token"); err == nil && c.Value != "" {
+		} else if c, err := r.Cookie(h.authCookieName()); err == nil && c.Value != "" {
 			token = c.Value
 		} else {
 			errors.Unauthorized("AUTH_REQUIRED", "missing authorization").WriteResponse(w)
