@@ -174,3 +174,27 @@ func TestSignInRecordsSignInTime(t *testing.T) {
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
 	assert.WithinDuration(t, time.Now(), storedSignIn(t, store, resp.Token), time.Minute)
 }
+
+// Earlier versions saved sessions made from signer tokens under an empty ID.
+// Another user's refresh must leave such a session alone until it expires.
+func TestRefreshOfSignerTokenKeepsOldSharedRecord(t *testing.T) {
+	signer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer signer-c" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]string{"pubkey": "pubkey-c"})
+	}))
+	defer signer.Close()
+	h, store := newRefreshHandler(t)
+	h.auth.WithSignerURL(signer.URL)
+	seedRaw(t, store, map[string]any{
+		"id": "", "user_id": "pubkey-b", "token": "tok-b", "expires_at": time.Now().Add(time.Hour),
+	})
+
+	code, _ := refresh(h, "signer-c")
+	require.Equal(t, http.StatusOK, code)
+	s, err := h.auth.ValidateSession(context.Background(), "tok-b")
+	require.NoError(t, err, "another user's refresh signed this one out")
+	assert.Equal(t, "pubkey-b", s.UserID)
+}

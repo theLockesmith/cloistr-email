@@ -314,7 +314,13 @@ func (h *Handler) RefreshToken(w http.ResponseWriter, r *http.Request) {
 
 	// Delete old session: this removes both `session:<ID>` and
 	// `session:token:<oldToken>` from Redis, so the old token is dead.
-	if err := h.sessions.DeleteSession(ctx, session.ID); err != nil {
+	//
+	// A signer token has no stored session, so no ID, and gets a new one: under
+	// an empty ID every such user would share one record. Earlier versions did
+	// that, so deleting the empty ID could sign out somebody else.
+	if session.ID == "" {
+		session.ID = uuid.New().String()
+	} else if err := h.sessions.DeleteSession(ctx, session.ID); err != nil {
 		h.logger.Error("RefreshToken: failed to delete old session", zap.Error(err))
 		errors.InternalError("INTERNAL_ERROR", "session refresh failed").WriteResponse(w)
 		return
@@ -322,11 +328,6 @@ func (h *Handler) RefreshToken(w http.ResponseWriter, r *http.Request) {
 
 	// Re-save session with rotated token and extended expiry.
 	// SaveSession writes a fresh `session:token:<newToken>` index.
-	if session.ID == "" {
-		// A signer token has no stored session, so no ID. Saving it under an
-		// empty ID would make every such user share one session record.
-		session.ID = uuid.New().String()
-	}
 	session.Token = newToken
 	session.ExpiresAt = now.Add(24 * time.Hour)
 
