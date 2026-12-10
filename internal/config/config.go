@@ -2,6 +2,7 @@ package config
 
 import (
 	"fmt"
+	"net/http"
 	"os"
 	"strconv"
 	"strings"
@@ -9,6 +10,10 @@ import (
 
 	"github.com/joho/godotenv"
 )
+
+// DefaultAuthCookieName is the signer's session cookie when
+// CLOISTR_AUTH_COOKIE_NAME is not set.
+const DefaultAuthCookieName = "auth_token"
 
 // Config holds all configuration for the service
 type Config struct {
@@ -95,6 +100,10 @@ type Config struct {
 	// Required (MAIL_SIGNER_URL): there is no built-in production address.
 	SignerURL string
 
+	// AuthCookieName is the signer's session cookie
+	// (CLOISTR_AUTH_COOKIE_NAME). Only this name is read and forwarded.
+	AuthCookieName string
+
 	// NostrConnectRelay is the relay used for the signer-as-bunker bootstrap
 	// (Option D).  The server posts a nostrconnect:// URI to the signer, the
 	// signer publishes a kind-24133 ACK, and the server upgrades the session
@@ -112,6 +121,11 @@ type Config struct {
 func Load() (*Config, error) {
 	// Load .env file if it exists (for local development)
 	_ = godotenv.Load()
+
+	authCookieName := getEnv("CLOISTR_AUTH_COOKIE_NAME", DefaultAuthCookieName)
+	if err := (&http.Cookie{Name: authCookieName}).Valid(); err != nil {
+		return nil, fmt.Errorf("CLOISTR_AUTH_COOKIE_NAME: %q is not a valid cookie name", authCookieName)
+	}
 
 	return &Config{
 		// Server
@@ -171,7 +185,8 @@ func Load() (*Config, error) {
 
 		// Unified-auth signer URL. Required: an unset value must not silently
 		// point a non-production deployment at the production signer.
-		SignerURL: getEnvRequired("MAIL_SIGNER_URL"),
+		SignerURL:      getEnvRequired("MAIL_SIGNER_URL"),
+		AuthCookieName: authCookieName,
 
 		// NostrConnect relay for signer-as-bunker bootstrap (Option D)
 		NostrConnectRelay: getEnvRequired("MAIL_NOSTRCONNECT_RELAY"),
