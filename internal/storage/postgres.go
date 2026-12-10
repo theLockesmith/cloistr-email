@@ -1023,9 +1023,7 @@ var ErrContactNotFound = errors.New("contact not found")
 // CreateContact creates a new contact. A contact the mailbox deleted earlier
 // is brought back with the new details (the unique key covers deleted rows).
 func (db *PostgreSQL) CreateContact(ctx context.Context, contact *Contact) error {
-	db.logger.Debug("Creating contact",
-		zap.String("mailbox_pubkey", contact.MailboxPubkey),
-		zap.String("email", contact.Email))
+	db.logger.Debug("Creating contact", zap.String("mailbox_pubkey", contact.MailboxPubkey))
 
 	if contact.ID == "" {
 		contact.ID = uuid.New().String()
@@ -1092,7 +1090,7 @@ func (db *PostgreSQL) GetContact(ctx context.Context, mailboxPubkey, id string) 
 
 // GetContactByEmail retrieves a contact by email for a user
 func (db *PostgreSQL) GetContactByEmail(ctx context.Context, mailboxPubkey, email string) (*Contact, error) {
-	db.logger.Debug("Getting contact by email", zap.String("mailbox_pubkey", mailboxPubkey), zap.String("email", email))
+	db.logger.Debug("Getting contact by email", zap.String("mailbox_pubkey", mailboxPubkey))
 
 	query := `
 		SELECT id, mailbox_pubkey, email, name, npub, notes, organization, phone,
@@ -1180,7 +1178,7 @@ func (db *PostgreSQL) ListContacts(ctx context.Context, mailboxPubkey string, op
 
 // SearchContacts searches contacts by name or email
 func (db *PostgreSQL) SearchContacts(ctx context.Context, mailboxPubkey, query string, limit int) ([]*Contact, error) {
-	db.logger.Debug("Searching contacts", zap.String("mailbox_pubkey", mailboxPubkey), zap.String("query", query))
+	db.logger.Debug("Searching contacts", zap.String("mailbox_pubkey", mailboxPubkey))
 
 	if limit <= 0 {
 		limit = 10
