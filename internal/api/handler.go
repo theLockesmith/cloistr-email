@@ -292,7 +292,7 @@ func (h *Handler) Logout(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := h.auth.Logout(r.Context(), session.ID); err != nil {
+	if err := h.auth.Logout(r.Context(), session); err != nil {
 		h.logger.Error("Logout failed", zap.Error(err))
 		errors.InternalError("INTERNAL_ERROR", "logout failed").WriteResponse(w)
 		return

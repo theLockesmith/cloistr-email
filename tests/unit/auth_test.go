@@ -774,7 +774,7 @@ func TestLogout(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			session := tt.setupSession()
 
-			err := handler.Logout(ctx, session.ID)
+			err := handler.Logout(ctx, session)
 
 			if tt.expectError {
 				assert.Error(t, err)
