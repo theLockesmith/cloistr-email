@@ -590,7 +590,7 @@ func loggingMiddleware(logger *zap.Logger) func(http.Handler) http.Handler {
 			// Log the request
 			logger.Info("HTTP request",
 				zap.String("method", r.Method),
-				zap.String("path", r.RequestURI),
+				zap.String("path", r.URL.Path), // not the query: it can hold searches and addresses
 				zap.Int("status", wrapped.statusCode),
 				zap.Duration("duration", duration),
 				zap.String("remote_addr", r.RemoteAddr),

@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -174,7 +175,7 @@ func (h *NIP46Handler) WithNostrConnectRelay(relayURL string) {
 // Format: bunker://<bunker-pubkey>?relay=<wss://relay>&secret=<optional-secret>
 func ParseBunkerURL(bunkerURL string) (*BunkerURL, error) {
 	if !strings.HasPrefix(bunkerURL, "bunker://") {
-		return nil, fmt.Errorf("invalid bunker URL: must start with bunker://")
+		return nil, fmt.Errorf("%w: must start with bunker://", ErrInvalidBunkerURL)
 	}
 
 	// Remove the bunker:// prefix
@@ -183,23 +184,23 @@ func ParseBunkerURL(bunkerURL string) (*BunkerURL, error) {
 	// Split pubkey from query string
 	parts := strings.SplitN(rest, "?", 2)
 	if len(parts) < 2 {
-		return nil, fmt.Errorf("invalid bunker URL: missing query parameters")
+		return nil, fmt.Errorf("%w: missing query parameters", ErrInvalidBunkerURL)
 	}
 
 	bunkerPubkey := parts[0]
 	if len(bunkerPubkey) != 64 {
-		return nil, fmt.Errorf("invalid bunker pubkey: must be 64 hex characters")
+		return nil, fmt.Errorf("%w: pubkey must be 64 hex characters", ErrInvalidBunkerURL)
 	}
 
 	// Parse query parameters
 	query, err := url.ParseQuery(parts[1])
 	if err != nil {
-		return nil, fmt.Errorf("invalid query parameters: %w", err)
+		return nil, fmt.Errorf("%w: malformed query parameters", ErrInvalidBunkerURL)
 	}
 
 	relayURL := query.Get("relay")
 	if relayURL == "" {
-		return nil, fmt.Errorf("invalid bunker URL: missing relay parameter")
+		return nil, fmt.Errorf("%w: missing relay parameter", ErrInvalidBunkerURL)
 	}
 
 	return &BunkerURL{
@@ -208,6 +209,10 @@ func ParseBunkerURL(bunkerURL string) (*BunkerURL, error) {
 		Secret:       query.Get("secret"),
 	}, nil
 }
+
+// ErrInvalidBunkerURL is wrapped by every ParseBunkerURL error. Their texts are
+// fixed and never quote the input.
+var ErrInvalidBunkerURL = errors.New("invalid bunker URL")
 
 // AuthChallenge represents a NIP-46 authentication challenge
 type AuthChallenge struct {
@@ -221,12 +226,12 @@ type AuthChallenge struct {
 
 // CreateAuthChallenge creates a new NIP-46 authentication challenge
 func (h *NIP46Handler) CreateAuthChallenge(ctx context.Context, bunkerURL string) (*AuthChallenge, error) {
-	h.logger.Debug("Creating auth challenge", zap.String("bunker_url", bunkerURL))
+	h.logger.Debug("Creating auth challenge")
 
 	// Parse the bunker URL
 	parsed, err := ParseBunkerURL(bunkerURL)
 	if err != nil {
-		return nil, fmt.Errorf("invalid bunker URL: %w", err)
+		return nil, err
 	}
 
 	// Generate challenge ID and content
@@ -279,7 +284,7 @@ func (h *NIP46Handler) ConnectToBunker(ctx context.Context, challengeID string) 
 	// Connect to the relay
 	relay, err := nostr.RelayConnect(ctx, challengeData.RelayURL)
 	if err != nil {
-		return nil, fmt.Errorf("failed to connect to relay: %w", err)
+		return nil, errors.New("failed to connect to relay")
 	}
 	defer func() { _ = relay.Close() }()
 
@@ -415,7 +420,7 @@ func (h *NIP46Handler) handleConnectResponse(
 
 	// Check for errors
 	if response.Error != "" {
-		return nil, fmt.Errorf("bunker error: %s", response.Error)
+		return nil, errors.New("bunker refused the connection")
 	}
 
 	// Verify request ID matches
@@ -469,7 +474,7 @@ func (h *NIP46Handler) handleConnectResponse(
 func (h *NIP46Handler) getUserPubkeyFromBunker(ctx context.Context, challengeData *ChallengeData) (string, error) {
 	relay, err := nostr.RelayConnect(ctx, challengeData.RelayURL)
 	if err != nil {
-		return "", fmt.Errorf("failed to connect to relay: %w", err)
+		return "", errors.New("failed to connect to relay")
 	}
 	defer func() { _ = relay.Close() }()
 
@@ -563,7 +568,7 @@ func (h *NIP46Handler) VerifyAuthSignature(ctx context.Context, challengeID stri
 	var event nostr.Event
 	if err := json.Unmarshal([]byte(signedEventJSON), &event); err != nil {
 		metrics.AuthAttemptsTotal.WithLabelValues("nip07", "failure").Inc()
-		return nil, fmt.Errorf("invalid event JSON: %w", err)
+		return nil, errors.New("invalid event JSON")
 	}
 
 	// Verify signature
@@ -1216,9 +1221,9 @@ func (h *NIP46Handler) awaitNostrConnectACK(
 			result := response.Result
 			if result != secret && result != "ack" && result != "pong" {
 				if response.Error != "" {
-					logger.Warn("nostrconnect: signer returned error", zap.String("error", response.Error))
+					logger.Warn("nostrconnect: signer returned error")
 				} else {
-					logger.Warn("nostrconnect: unexpected result, not an ACK", zap.String("result", result))
+					logger.Warn("nostrconnect: unexpected result, not an ACK")
 				}
 				continue
 			}
