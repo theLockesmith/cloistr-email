@@ -235,3 +235,13 @@ func status(router http.Handler, method, url, token string) (code int) {
 	}()
 	return call(router, method, url, token, nil).Code
 }
+
+func (m *memStore) RotateSession(ctx context.Context, oldToken string, s *auth.Session) (bool, error) {
+	if old, err := m.GetSession(ctx, s.ID); err != nil || old == nil {
+		return false, err
+	}
+	if err := m.DeleteSession(ctx, s.ID); err != nil {
+		return false, err
+	}
+	return true, m.SaveSession(ctx, s)
+}

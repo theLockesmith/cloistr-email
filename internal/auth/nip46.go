@@ -68,6 +68,11 @@ type SessionStore interface {
 	GetSession(ctx context.Context, sessionID string) (*Session, error)
 	GetSessionByToken(ctx context.Context, token string) (*Session, error)
 	DeleteSession(ctx context.Context, sessionID string) error
+	// RotateSession replaces the stored session of the same ID, whose token was
+	// oldToken, with session and its new token. It returns false, storing
+	// nothing, if that session no longer exists. If it returns an error,
+	// oldToken still works.
+	RotateSession(ctx context.Context, oldToken string, session *Session) (bool, error)
 	SetNIP46Challenge(ctx context.Context, challengeID string, data *ChallengeData, ttl time.Duration) error
 	GetNIP46Challenge(ctx context.Context, challengeID string) (*ChallengeData, error)
 	DeleteNIP46Challenge(ctx context.Context, challengeID string) error

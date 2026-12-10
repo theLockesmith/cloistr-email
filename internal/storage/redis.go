@@ -158,6 +158,37 @@ func (s *RedisSessionStore) DeleteSession(ctx context.Context, sessionID string)
 	return nil
 }
 
+// RotateSession implements auth.SessionStore. The old token is dropped last, so
+// a failure at any step leaves it working.
+func (s *RedisSessionStore) RotateSession(ctx context.Context, oldToken string, session *auth.Session) (bool, error) {
+	data, err := json.Marshal(session)
+	if err != nil {
+		return false, fmt.Errorf("failed to marshal session: %w", err)
+	}
+	ttl := time.Until(session.ExpiresAt)
+	tokenKey := sessionTokenPrefix + session.Token
+	if err := s.client.Set(ctx, tokenKey, session.ID, ttl).Err(); err != nil {
+		return false, fmt.Errorf("failed to save session token index: %w", err)
+	}
+
+	// XX: only over an existing session, so a refresh that overlaps a sign-out
+	// cannot bring the session back.
+	err = s.client.SetArgs(ctx, sessionPrefix+session.ID, data, redis.SetArgs{Mode: "XX", TTL: ttl}).Err()
+	if err != nil {
+		s.client.Del(ctx, tokenKey)
+		if err == redis.Nil {
+			return false, nil
+		}
+		return false, fmt.Errorf("failed to replace session: %w", err)
+	}
+
+	if err := s.client.Del(ctx, sessionTokenPrefix+oldToken).Err(); err != nil {
+		// The refresh itself succeeded; the old token lasts until it expires.
+		s.logger.Warn("Failed to drop the old session token", zap.Error(err))
+	}
+	return true, nil
+}
+
 // SetNIP46Challenge stores a NIP-46 challenge with associated data
 func (s *RedisSessionStore) SetNIP46Challenge(ctx context.Context, challengeID string, data *auth.ChallengeData, ttl time.Duration) error {
 	s.logger.Debug("Setting NIP-46 challenge", zap.String("challenge_id", challengeID))

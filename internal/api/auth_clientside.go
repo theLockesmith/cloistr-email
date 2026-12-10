@@ -265,9 +265,8 @@ func (h *Handler) VerifyChallenge(w http.ResponseWriter, r *http.Request) {
 // RefreshToken handles POST /api/v1/auth/refresh.
 //
 // Validates the current bearer token, rotates it, and extends the session by
-// 24 hours. The old token is atomically invalidated: DeleteSession removes both
-// the session-by-ID key and the old token index in Redis before the new session
-// is persisted, so the old token cannot be accepted after this call.
+// 24 hours. The old token stops working once the new one is stored, not before:
+// if storing fails, the caller keeps the session it has.
 //
 // Refused once auth.MaxSessionAge has passed since the user signed in, so a
 // session cannot be extended forever. Refused too when the signer has ended the
@@ -317,29 +316,26 @@ func (h *Handler) RefreshToken(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Delete old session: this removes both `session:<ID>` and
-	// `session:token:<oldToken>` from Redis, so the old token is dead.
-	//
-	// A signer token has no stored session, so no ID, and gets a new one: under
-	// an empty ID every such user would share one record. Earlier versions did
-	// that, so deleting the empty ID could sign out somebody else.
-	fromSignerToken := session.ID == ""
-	if fromSignerToken {
-		session.ID = uuid.New().String()
-	} else if err := h.sessions.DeleteSession(ctx, session.ID); err != nil {
-		h.logger.Error("RefreshToken: failed to delete old session", zap.Error(err))
-		errors.InternalError("INTERNAL_ERROR", "session refresh failed").WriteResponse(w)
-		return
-	}
-
-	// Re-save session with rotated token and extended expiry.
-	// SaveSession writes a fresh `session:token:<newToken>` index.
 	session.Token = newToken
 	session.ExpiresAt = now.Add(24 * time.Hour)
 
-	if err := h.sessions.SaveSession(ctx, session); err != nil {
-		h.logger.Error("RefreshToken: failed to save refreshed session", zap.Error(err))
-		errors.InternalError("INTERNAL_ERROR", "session refresh failed").WriteResponse(w)
+	// A signer token has no stored session, so no ID, and gets a new one: under
+	// an empty ID every such user would share one record.
+	fromSignerToken := session.ID == ""
+	stored := true
+	if fromSignerToken {
+		session.ID = uuid.New().String()
+		err = h.sessions.SaveSession(ctx, session)
+	} else {
+		stored, err = h.sessions.RotateSession(ctx, oldToken, session)
+	}
+	if err != nil {
+		h.logger.Error("RefreshToken: failed to store refreshed session", zap.Error(err))
+		errors.ServiceUnavailable("SESSION_STORE_UNAVAILABLE", "cannot refresh the session right now, try again shortly", 30).WriteResponse(w)
+		return
+	}
+	if !stored {
+		errors.Unauthorized("AUTH_INVALID", "invalid or expired session").WriteResponse(w)
 		return
 	}
 
