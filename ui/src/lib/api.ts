@@ -51,6 +51,21 @@ const addAuthToken = (config: any) => {
   return config
 }
 
+/**
+ * Ends this session on Mail's server. Call it before the token is cleared.
+ * Not through axios: its 401 handler redirects, and this must never get in the
+ * way of leaving. keepalive lets it finish if the page goes away.
+ */
+export function endServerSession(): void {
+  const token = localStorage.getItem('access_token')
+  if (!token) return
+  void fetch(`${API_URL}/api/v1/auth/logout`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}` },
+    keepalive: true,
+  }).catch(() => {})
+}
+
 api.interceptors.request.use(addAuthToken)
 apiV2.interceptors.request.use(addAuthToken)
 
