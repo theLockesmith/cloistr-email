@@ -1040,19 +1040,25 @@ func (h *NIP46Handler) GetUserPublicKey(ctx context.Context, userID string) (str
 	return userID, nil
 }
 
-// Logout invalidates a session and disconnects from bunker
-func (h *NIP46Handler) Logout(ctx context.Context, sessionID string) error {
-	h.logger.Debug("Logging out session", zap.String("session_id", sessionID))
+// Logout invalidates a session and disconnects from bunker.
+//
+// A signer token has no stored session, so no ID: only what this process
+// remembers about it is dropped, and its next use asks the signer again.
+func (h *NIP46Handler) Logout(ctx context.Context, session *Session) error {
+	h.logger.Debug("Logging out session")
 
-	session, err := h.sessionStore.GetSession(ctx, sessionID)
-	if err == nil && session != nil {
-		// Remove bunker connection
-		h.mu.Lock()
-		delete(h.connections, session.UserID)
-		h.mu.Unlock()
+	h.mu.Lock()
+	delete(h.connections, session.UserID)
+	h.mu.Unlock()
+
+	h.sessionMu.Lock()
+	delete(h.sessionCache, session.Token)
+	h.sessionMu.Unlock()
+
+	if session.ID == "" {
+		return nil
 	}
-
-	return h.sessionStore.DeleteSession(ctx, sessionID)
+	return h.sessionStore.DeleteSession(ctx, session.ID)
 }
 
 // HasBunkerConnection reports whether the user has a live, connected bunker
