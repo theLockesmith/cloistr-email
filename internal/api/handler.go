@@ -186,8 +186,13 @@ func (h *Handler) StartNIP46Auth(w http.ResponseWriter, r *http.Request) {
 	// Create auth challenge
 	challenge, err := h.auth.CreateAuthChallenge(r.Context(), req.BunkerURL)
 	if err != nil {
+		if stderrors.Is(err, auth.ErrInvalidBunkerURL) {
+			h.logger.Debug("Rejected auth request", zap.Error(err))
+			errors.BadRequest("VALIDATION_FAILED", err.Error()).WriteResponse(w)
+			return
+		}
 		h.logger.Error("Failed to create auth challenge", zap.Error(err))
-		errors.BadRequest("VALIDATION_FAILED", err.Error()).WriteResponse(w)
+		errors.InternalError("INTERNAL_ERROR", "failed to start authentication").WriteResponse(w)
 		return
 	}
 
@@ -232,7 +237,7 @@ func (h *Handler) VerifyNIP46Auth(w http.ResponseWriter, r *http.Request) {
 	session, err := h.auth.VerifyAuthSignature(r.Context(), req.ChallengeID, req.SignedEventJSON)
 	if err != nil {
 		h.logger.Warn("Auth verification failed", zap.Error(err))
-		errors.Unauthorized("AUTH_INVALID", err.Error()).WriteResponse(w)
+		errors.Unauthorized("AUTH_INVALID", "authentication failed").WriteResponse(w)
 		return
 	}
 
@@ -269,7 +274,7 @@ func (h *Handler) ConnectToBunker(w http.ResponseWriter, r *http.Request) {
 	session, err := h.auth.ConnectToBunker(r.Context(), req.ChallengeID)
 	if err != nil {
 		h.logger.Error("Bunker connection failed", zap.Error(err))
-		errors.InternalError("INTERNAL_ERROR", err.Error()).WriteResponse(w)
+		errors.InternalError("INTERNAL_ERROR", "bunker connection failed").WriteResponse(w)
 		return
 	}
 
