@@ -3,7 +3,7 @@ module git.aegis-hq.xyz/coldforge/cloistr-email
 go 1.26.6
 
 require (
-	git.aegis-hq.xyz/coldforge/cloistr-common v0.4.0
+	git.aegis-hq.xyz/coldforge/cloistr-common v0.6.3
 	github.com/DATA-DOG/go-sqlmock v1.5.2
 	github.com/emersion/go-msgauth v0.7.0
 	github.com/emersion/go-smtp v0.25.0
@@ -57,3 +57,5 @@ require (
 	golang.org/x/sys v0.48.0 // indirect
 	google.golang.org/protobuf v1.36.12 // indirect
 )
+
+replace github.com/nbd-wtf/go-nostr => git.aegis-hq.xyz/coldforge/go-nostr v0.52.3-cloistr.5
