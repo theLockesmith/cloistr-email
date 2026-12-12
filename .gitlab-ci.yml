@@ -39,8 +39,19 @@ build:frontend:
 smoke-test:
   extends: .smoke-test
   needs: ["build:frontend"]
+  # The image has no CLOISTR_* defaults; @cloistr/ui 0.52 refuses to start
+  # without them and shows the "not configured" banner, which the check fails.
+  # Staging-shaped values. The smoke host is not a cloistr.xyz address, so the
+  # base domain is set too.
   variables:
     SMOKE_IMAGE: "$CI_REGISTRY_IMAGE/frontend:$CI_COMMIT_SHORT_SHA"
+    CLOISTR_RELAY_URL: "wss://relay.staging.cloistr.xyz"
+    CLOISTR_SIGNER_URL: "https://signer.staging.cloistr.xyz"
+    CLOISTR_BLOSSOM_URL: "https://files.staging.cloistr.xyz"
+    CLOISTR_DISCOVERY_URL: "https://discover.staging.cloistr.xyz"
+    CLOISTR_APP_URL: "https://mail.staging.cloistr.xyz"
+    CLOISTR_ENVIRONMENT: "staging"
+    CLOISTR_BASE_DOMAIN: "staging.cloistr.xyz"
 
 test:unit:
   extends: [.go-test, .cloistr-rules]
