@@ -69,6 +69,14 @@ function mockPhoneViewport(width = 390) {
 
 describe('mobile nav drawer toggle (MAIL-8)', () => {
   beforeEach(() => {
+    // Since @cloistr/ui 0.51 the shared header needs a site config, which a
+    // deployment serves as /config.js.
+    ;(window as unknown as Record<string, unknown>).__CLOISTR_CONFIG__ = {
+      ...((window as unknown as Record<string, unknown>).__CLOISTR_CONFIG__ as object),
+      signerUrl: 'https://signer.cloistr.invalid',
+      baseDomain: 'cloistr.invalid',
+      environment: 'staging',
+    }
     vi.resetModules()
     mockPhoneViewport(390)
     vi.stubGlobal(
