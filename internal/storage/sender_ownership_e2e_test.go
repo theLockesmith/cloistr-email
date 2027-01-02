@@ -29,13 +29,12 @@ func TestSenderMustOwnTheAddressNow(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	// The table and its rules as cloistr-me has them.
+	// The table and its rules as cloistr-me has them, with ONLY the columns Mail
+	// may read on production: a query that names another one fails here.
 	exec(`CREATE TABLE public.addresses (
 		id SERIAL PRIMARY KEY, username VARCHAR(50) NOT NULL, domain VARCHAR(255) NOT NULL DEFAULT 'cloistr.xyz',
 		pubkey CHAR(64) NOT NULL, active BOOLEAN NOT NULL DEFAULT TRUE, verified BOOLEAN NOT NULL DEFAULT TRUE,
-		created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-		expires_at TIMESTAMPTZ, grace_period_ends TIMESTAMPTZ, ban_reason TEXT, display_name VARCHAR(255),
-		is_primary BOOLEAN NOT NULL DEFAULT FALSE, nip05_active BOOLEAN NOT NULL DEFAULT FALSE,
+		is_primary BOOLEAN NOT NULL DEFAULT FALSE,
 		CONSTRAINT addresses_unique_username UNIQUE (username, domain),
 		CONSTRAINT username_lowercase CHECK (username = LOWER(username)))`)
 	exec(`CREATE TABLE public.users (pubkey CHAR(64) PRIMARY KEY, enabled BOOLEAN NOT NULL DEFAULT TRUE)`)
@@ -96,7 +95,7 @@ func TestSenderMustOwnTheAddressNow(t *testing.T) {
 	mayNot(nobody, "ben@cloistr.xyz", identity.ErrNoUnifiedAddress)
 
 	// Taken away or given up: refused from the next message on.
-	exec(`UPDATE addresses SET active = false, ban_reason = 'x' WHERE username = 'ann-alias'`)
+	exec(`UPDATE addresses SET active = false WHERE username = 'ann-alias'`)
 	mayNot(ann, "ann-alias@cloistr.xyz", identity.ErrFromAddressMismatch)
 	// Passed on: the new owner may, the old one may not.
 	exec(`UPDATE addresses SET pubkey = $1, is_primary = false WHERE username = 'ann'`, ben)

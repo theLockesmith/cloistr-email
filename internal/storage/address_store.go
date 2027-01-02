@@ -99,18 +99,12 @@ func (a *AddressStoreAdapter) LocalPartExists(ctx context.Context, localPart str
 
 // toUnifiedAddress converts storage.Address to identity.UnifiedAddress
 func (a *AddressStoreAdapter) toUnifiedAddress(addr *Address) *identity.UnifiedAddress {
-	displayName := ""
-	if addr.DisplayName != nil {
-		displayName = *addr.DisplayName
-	}
-
 	return &identity.UnifiedAddress{
-		Npub:        addr.Pubkey,
-		LocalPart:   addr.Username,
-		Email:       addr.Email(),
-		DisplayName: displayName,
-		Verified:    addr.Verified,
-		IsPrimary:   addr.IsPrimary,
+		Npub:      addr.Pubkey,
+		LocalPart: addr.Username,
+		Email:     addr.Email(),
+		Verified:  addr.Verified,
+		IsPrimary: addr.IsPrimary,
 	}
 }
 

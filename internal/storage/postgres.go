@@ -1924,26 +1924,30 @@ func encodeJSON(v interface{}) ([]byte, error) {
 // cloistr-email queries the shared 'addresses' table directly.
 // Both services use the same PostgreSQL database.
 //
-// cloistr-me schema:
-//   addresses(id, username, domain, pubkey, active, verified,
-//             created_at, updated_at, expires_at, grace_period_ends, ban_reason)
+// Mail names only the columns it decides by (addressColumns): the database
+// login needs no right to any other. Ask for the right on production BEFORE
+// adding one here.
 
 // Address represents an address record from cloistr-me's addresses table
 type Address struct {
-	ID              int64
-	Username        string // local part (alice)
-	Domain          string // domain (cloistr.xyz)
-	Pubkey          string // hex npub
-	Active          bool
-	Verified        bool
-	IsPrimary       bool    // the canonical send-from address for this pubkey
-	NIP05Active     bool    // whether this address serves NIP-05 for the pubkey
-	DisplayName     *string // nullable, added via migration
-	CreatedAt       time.Time
-	UpdatedAt       time.Time
-	ExpiresAt       *time.Time
-	GracePeriodEnds *time.Time
-	BanReason       *string
+	ID        int64
+	Username  string // local part (alice)
+	Domain    string // domain (cloistr.xyz)
+	Pubkey    string // hex npub
+	Active    bool
+	Verified  bool
+	IsPrimary bool // the canonical send-from address for this pubkey
+}
+
+const addressColumns = `id, username, domain, pubkey, active, verified, COALESCE(is_primary, false)`
+
+// scanAddress reads one row of addressColumns.
+func scanAddress(row interface{ Scan(...any) error }) (*Address, error) {
+	a := &Address{}
+	if err := row.Scan(&a.ID, &a.Username, &a.Domain, &a.Pubkey, &a.Active, &a.Verified, &a.IsPrimary); err != nil {
+		return nil, err
+	}
+	return a, nil
 }
 
 // Email returns the full email address (username@domain)
@@ -1956,22 +1960,14 @@ func (db *PostgreSQL) GetAddressByPubkey(ctx context.Context, pubkey string) (*A
 	db.logger.Debug("Getting address by pubkey", zap.String("pubkey", pubkey))
 
 	query := `
-		SELECT id, username, domain, pubkey, active, verified,
-		       COALESCE(is_primary, false), COALESCE(nip05_active, false), display_name,
-		       created_at, updated_at, expires_at, grace_period_ends, ban_reason
+		SELECT ` + addressColumns + `
 		FROM addresses
 		WHERE pubkey = $1 AND active = true
 		ORDER BY is_primary DESC NULLS LAST, id ASC
 		LIMIT 1
 	`
 
-	addr := &Address{}
-	err := db.db.QueryRowContext(ctx, query, pubkey).Scan(
-		&addr.ID, &addr.Username, &addr.Domain, &addr.Pubkey,
-		&addr.Active, &addr.Verified, &addr.IsPrimary, &addr.NIP05Active, &addr.DisplayName,
-		&addr.CreatedAt, &addr.UpdatedAt, &addr.ExpiresAt,
-		&addr.GracePeriodEnds, &addr.BanReason,
-	)
+	addr, err := scanAddress(db.db.QueryRowContext(ctx, query, pubkey))
 
 	if err == sql.ErrNoRows {
 		return nil, nil
@@ -1995,20 +1991,12 @@ func (db *PostgreSQL) GetAddressByEmail(ctx context.Context, email string) (*Add
 	username, domain := parts[0], parts[1]
 
 	query := `
-		SELECT id, username, domain, pubkey, active, verified,
-		       COALESCE(is_primary, false), COALESCE(nip05_active, false), display_name,
-		       created_at, updated_at, expires_at, grace_period_ends, ban_reason
+		SELECT ` + addressColumns + `
 		FROM addresses
 		WHERE username = $1 AND domain = $2 AND active = true
 	`
 
-	addr := &Address{}
-	err := db.db.QueryRowContext(ctx, query, username, domain).Scan(
-		&addr.ID, &addr.Username, &addr.Domain, &addr.Pubkey,
-		&addr.Active, &addr.Verified, &addr.IsPrimary, &addr.NIP05Active, &addr.DisplayName,
-		&addr.CreatedAt, &addr.UpdatedAt, &addr.ExpiresAt,
-		&addr.GracePeriodEnds, &addr.BanReason,
-	)
+	addr, err := scanAddress(db.db.QueryRowContext(ctx, query, username, domain))
 
 	if err == sql.ErrNoRows {
 		return nil, nil
@@ -2153,9 +2141,7 @@ func (db *PostgreSQL) GetAddressesByPubkey(ctx context.Context, pubkey string) (
 	db.logger.Debug("Getting all addresses by pubkey", zap.String("pubkey", pubkey))
 
 	query := `
-		SELECT id, username, domain, pubkey, active, verified,
-		       COALESCE(is_primary, false), COALESCE(nip05_active, false), display_name,
-		       created_at, updated_at, expires_at, grace_period_ends, ban_reason
+		SELECT ` + addressColumns + `
 		FROM addresses
 		WHERE pubkey = $1 AND active = true
 		ORDER BY is_primary DESC NULLS LAST, id ASC
@@ -2169,13 +2155,8 @@ func (db *PostgreSQL) GetAddressesByPubkey(ctx context.Context, pubkey string) (
 
 	var addrs []*Address
 	for rows.Next() {
-		addr := &Address{}
-		if err := rows.Scan(
-			&addr.ID, &addr.Username, &addr.Domain, &addr.Pubkey,
-			&addr.Active, &addr.Verified, &addr.IsPrimary, &addr.NIP05Active, &addr.DisplayName,
-			&addr.CreatedAt, &addr.UpdatedAt, &addr.ExpiresAt,
-			&addr.GracePeriodEnds, &addr.BanReason,
-		); err != nil {
+		addr, err := scanAddress(rows)
+		if err != nil {
 			return nil, fmt.Errorf("failed to scan address: %w", err)
 		}
 		addrs = append(addrs, addr)
