@@ -1,223 +1,115 @@
-// Package transport provides email transport mechanisms.
 package transport
 
 import (
 	"bytes"
 	"context"
-	"fmt"
+	"errors"
+	"net"
+	"net/mail"
+	"slices"
 	"strings"
-	"time"
 
 	"github.com/emersion/go-msgauth/dkim"
 	"go.uber.org/zap"
 )
 
-// DKIMVerificationResult represents the result of DKIM verification
-type DKIMVerificationResult struct {
-	// Valid indicates if any signature was valid
-	Valid bool
+// maxSignatures is how many signatures of one message are checked: each costs a
+// DNS lookup, and the sender decides how many there are.
+const maxSignatures = 5
 
-	// Signatures contains results for each DKIM signature found
+// DKIMVerificationResult is what the DKIM signatures of a received message say.
+type DKIMVerificationResult struct {
 	Signatures []DKIMSignatureResult
 
-	// Error contains any overall error
-	Error string
+	// Ambiguous: a header line that is shown or decides how the text is read is
+	// there twice. A signature covers only one of them, perhaps not the one shown.
+	Ambiguous bool
 }
 
-// DKIMSignatureResult represents the result of verifying a single DKIM signature
+// DKIMSignatureResult is one signature.
 type DKIMSignatureResult struct {
-	// Domain is the signing domain (d= tag)
-	Domain string
-
-	// Selector is the DKIM selector (s= tag)
-	Selector string
-
-	// Valid indicates if this signature is valid
-	Valid bool
-
-	// Error contains any error for this signature
-	Error string
-
-	// HeadersIncluded lists which headers were signed
-	HeadersIncluded []string
+	Domain string // who signed (d=)
+	Valid  bool
+	// Broken: the message is not the one that was signed. Not set when the key
+	// could not be found or read.
+	Broken bool
+	// CoversSubject: the subject is part of what was signed.
+	CoversSubject bool
 }
 
-// DKIMVerifier verifies DKIM signatures on incoming mail
+// Valid reports whether anybody's signature is good. That alone says nothing
+// about the sender: everybody can sign with a domain of their own.
+func (r *DKIMVerificationResult) Valid() bool {
+	return r != nil && slices.ContainsFunc(r.Signatures, func(s DKIMSignatureResult) bool { return s.Valid })
+}
+
+// SignedFor reports whether the domain of the From address signed the message
+// as it is shown.
+func (r *DKIMVerificationResult) SignedFor(from string) bool {
+	return r != nil && !r.Ambiguous && slices.ContainsFunc(r.Signatures, func(s DKIMSignatureResult) bool {
+		return s.Valid && s.CoversSubject && speaksFor(s.Domain, from)
+	})
+}
+
+// BrokenFor reports whether the domain of the From address signed another
+// message than this. Not so when somebody else's signature is good: mailing
+// lists change a message and sign it again.
+func (r *DKIMVerificationResult) BrokenFor(from string) bool {
+	return r != nil && !r.Valid() && slices.ContainsFunc(r.Signatures, func(s DKIMSignatureResult) bool {
+		return s.Broken && speaksFor(s.Domain, from)
+	})
+}
+
+// speaksFor reports whether domain is the one of the address, or above it:
+// example.org decides about mail.example.org, not the other way round.
+func speaksFor(domain, address string) bool {
+	at := strings.LastIndex(address, "@")
+	if at < 0 {
+		return false
+	}
+	of, domain := strings.ToLower(address[at+1:]), strings.ToLower(domain)
+	return strings.Contains(domain, ".") && (of == domain || strings.HasSuffix(of, "."+domain))
+}
+
+// DKIMVerifier checks DKIM signatures of received mail. It only reports: a
+// message is never refused for them.
 type DKIMVerifier struct {
-	logger  *zap.Logger
-	timeout time.Duration
+	logger    *zap.Logger
+	lookupTXT func(ctx context.Context, name string) ([]string, error) // replaced in tests
 }
 
-// DKIMVerifierOption configures the DKIM verifier
-type DKIMVerifierOption func(*DKIMVerifier)
-
-// WithDKIMVerifyTimeout sets the verification timeout
-func WithDKIMVerifyTimeout(timeout time.Duration) DKIMVerifierOption {
-	return func(v *DKIMVerifier) {
-		v.timeout = timeout
-	}
+// NewDKIMVerifier creates a DKIM verifier.
+func NewDKIMVerifier(logger *zap.Logger) *DKIMVerifier {
+	return &DKIMVerifier{logger: logger, lookupTXT: net.DefaultResolver.LookupTXT}
 }
 
-// NewDKIMVerifier creates a new DKIM verifier
-func NewDKIMVerifier(logger *zap.Logger, opts ...DKIMVerifierOption) *DKIMVerifier {
-	v := &DKIMVerifier{
-		logger:  logger,
-		timeout: 30 * time.Second,
-	}
+// shownOnce are the header lines of which one message may have only one.
+var shownOnce = []string{"From", "Sender", "Reply-To", "To", "Cc", "Date", "Subject", "Mime-Version", "Content-Type", "Content-Transfer-Encoding"}
 
-	for _, opt := range opts {
-		opt(v)
-	}
-
-	return v
-}
-
-// Verify verifies DKIM signatures on a message
+// Verify checks the signatures of a message.
 func (v *DKIMVerifier) Verify(ctx context.Context, message []byte) *DKIMVerificationResult {
-	result := &DKIMVerificationResult{
-		Signatures: make([]DKIMSignatureResult, 0),
+	result := &DKIMVerificationResult{Ambiguous: true}
+	if m, err := mail.ReadMessage(bytes.NewReader(message)); err == nil {
+		result.Ambiguous = slices.ContainsFunc(shownOnce, func(name string) bool { return len(m.Header[name]) > 1 })
 	}
 
-	v.logger.Debug("Verifying DKIM signatures", zap.Int("message_size", len(message)))
-
-	// Create a reader for the message
-	reader := bytes.NewReader(message)
-
-	// Verify all signatures
-	verifications, err := dkim.Verify(reader)
-	if err != nil {
-		result.Error = fmt.Sprintf("DKIM verification failed: %v", err)
-		v.logger.Debug("DKIM verification error", zap.Error(err))
+	checked, err := dkim.VerifyWithOptions(bytes.NewReader(message), &dkim.VerifyOptions{
+		LookupTXT:        func(name string) ([]string, error) { return v.lookupTXT(ctx, name) },
+		MaxVerifications: maxSignatures,
+	})
+	if err != nil && !errors.Is(err, dkim.ErrTooManySignatures) {
+		v.logger.Debug("DKIM signatures could not be checked", zap.Error(err))
 		return result
 	}
-
-	if len(verifications) == 0 {
-		result.Error = "no DKIM signatures found"
-		v.logger.Debug("No DKIM signatures found")
-		return result
+	for _, c := range checked {
+		result.Signatures = append(result.Signatures, DKIMSignatureResult{
+			Domain:        c.Domain,
+			Valid:         c.Err == nil,
+			Broken:        c.Err != nil && !dkim.IsTempFail(c.Err) && !dkim.IsPermFail(c.Err),
+			CoversSubject: slices.ContainsFunc(c.HeaderKeys, func(k string) bool { return strings.EqualFold(k, "Subject") }),
+		})
 	}
-
-	// Process each verification result
-	for _, verification := range verifications {
-		sigResult := DKIMSignatureResult{
-			Domain:   verification.Domain,
-			Selector: verification.Identifier,
-		}
-
-		// Extract signed headers from the signature
-		sigResult.HeadersIncluded = extractSignedHeaders(verification)
-
-		if verification.Err != nil {
-			sigResult.Valid = false
-			sigResult.Error = verification.Err.Error()
-			v.logger.Debug("DKIM signature invalid",
-				zap.Error(verification.Err))
-		} else {
-			sigResult.Valid = true
-			result.Valid = true // At least one valid signature
-			v.logger.Debug("DKIM signature valid")
-		}
-
-		result.Signatures = append(result.Signatures, sigResult)
-	}
-
 	return result
-}
-
-// VerifyRequired checks if the message has a valid DKIM signature from the expected domain
-func (v *DKIMVerifier) VerifyRequired(ctx context.Context, message []byte, expectedDomain string) *DKIMVerificationResult {
-	result := v.Verify(ctx, message)
-
-	// If no valid signatures, return as-is
-	if !result.Valid {
-		return result
-	}
-
-	// Check if any valid signature matches the expected domain
-	expectedDomain = strings.ToLower(expectedDomain)
-	foundMatch := false
-
-	for _, sig := range result.Signatures {
-		if sig.Valid && strings.ToLower(sig.Domain) == expectedDomain {
-			foundMatch = true
-			break
-		}
-	}
-
-	if !foundMatch {
-		result.Valid = false
-		result.Error = fmt.Sprintf("no valid signature from expected domain: %s", expectedDomain)
-	}
-
-	return result
-}
-
-// extractSignedHeaders extracts the list of signed headers from a verification
-func extractSignedHeaders(v *dkim.Verification) []string {
-	// The go-msgauth library doesn't directly expose the h= tag,
-	// but we can infer common signed headers
-	// In practice, DKIM typically signs: from, to, subject, date, message-id
-	return []string{"from", "to", "subject", "date", "message-id"}
-}
-
-// DKIMVerifyMiddleware wraps a MessageHandler with DKIM verification
-type DKIMVerifyMiddleware struct {
-	handler         MessageHandler
-	verifier        *DKIMVerifier
-	requireValid    bool
-	requiredDomains []string // If set, require signature from one of these domains
-}
-
-// DKIMVerifyConfig configures the DKIM verification middleware
-type DKIMVerifyConfig struct {
-	// RequireValid requires at least one valid DKIM signature
-	RequireValid bool
-
-	// RequiredDomains requires a valid signature from one of these domains
-	// If empty, any valid signature is accepted
-	RequiredDomains []string
-}
-
-// NewDKIMVerifyMiddleware creates a new DKIM verification middleware
-func NewDKIMVerifyMiddleware(handler MessageHandler, verifier *DKIMVerifier, config *DKIMVerifyConfig) *DKIMVerifyMiddleware {
-	if config == nil {
-		config = &DKIMVerifyConfig{}
-	}
-
-	return &DKIMVerifyMiddleware{
-		handler:         handler,
-		verifier:        verifier,
-		requireValid:    config.RequireValid,
-		requiredDomains: config.RequiredDomains,
-	}
-}
-
-// HandleMessage implements MessageHandler with DKIM verification
-func (m *DKIMVerifyMiddleware) HandleMessage(ctx context.Context, from string, to []string, data []byte) error {
-	// Verify DKIM
-	var result *DKIMVerificationResult
-
-	if len(m.requiredDomains) > 0 {
-		// Check for signature from required domains
-		for _, domain := range m.requiredDomains {
-			result = m.verifier.VerifyRequired(ctx, data, domain)
-			if result.Valid {
-				break
-			}
-		}
-	} else {
-		result = m.verifier.Verify(ctx, data)
-	}
-
-	// Check if verification is required and failed
-	if m.requireValid && !result.Valid {
-		return NewPermanentError(fmt.Errorf("DKIM verification failed: %s", result.Error))
-	}
-
-	// Store verification result in context for downstream use
-	ctx = context.WithValue(ctx, dkimResultKey, result)
-
-	return m.handler.HandleMessage(ctx, from, to, data)
 }
 
 // Context key for DKIM verification result

@@ -87,6 +87,17 @@ type SPFCheckResult struct {
 	Record      string
 }
 
+// Passed and Failed are about the domain of the From address only: an SPF result
+// is about the envelope's, which the reader never sees.
+func (r *SPFCheckResult) Passed(from string) bool {
+	return r != nil && r.Result == SPFPass && speaksFor(r.Domain, from)
+}
+
+// Failed reports an explicit failure, not a missing or neutral answer.
+func (r *SPFCheckResult) Failed(from string) bool {
+	return r != nil && r.Result != SPFPass && r.Result != SPFNone && r.Result != SPFNeutral && r.Result != "" && speaksFor(r.Domain, from)
+}
+
 // Check validates SPF for the given parameters
 func (v *SPFValidator) Check(ctx context.Context, ip string, domain string, sender string) *SPFCheckResult {
 	result := &SPFCheckResult{

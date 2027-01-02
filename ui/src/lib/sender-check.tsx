@@ -13,8 +13,7 @@ export type SenderCheckNote = {
 } | null
 
 /**
- * The note for a given sender_check value, or null when nothing extra is
- * shown (the Nostr-verified badge, and "domain", render nothing here).
+ * The note for a given sender_check value, or null when nothing extra is shown.
  */
 export function senderCheckNote(senderCheck: string | undefined, address: string): SenderCheckNote {
   switch (senderCheck) {
@@ -24,12 +23,14 @@ export function senderCheckNote(senderCheck: string | undefined, address: string
     case undefined:
     case '':
       return { level: 'quiet', text: 'Sender not verified' }
-    case 'nostr':
+    case 'nostr': // has the "Verified sender" badge (nostr_verified)
+    case 'own': // a notice Mail wrote itself
+      return null
     case 'domain':
+      // It proves which domain sent it, not that the person or the text is honest.
+      return { level: 'quiet', text: `Signed by ${address.slice(address.lastIndexOf('@') + 1).replace(/>$/, '')}` }
     default:
-      // 'nostr' is shown via the existing "Verified sender" badge (nostr_verified);
-      // 'domain' and any other stored value show nothing extra.
-      return senderCheck === 'nostr' || senderCheck === 'domain' ? null : { level: 'quiet', text: 'Sender not verified' }
+      return { level: 'quiet', text: 'Sender not verified' }
   }
 }
 

@@ -6,162 +6,57 @@ import (
 	"git.aegis-hq.xyz/coldforge/cloistr-email/internal/transport"
 )
 
-// ───────────────────────────────────────────────────────────────────────────
-// Test 6: ComputeSenderCheck table test
-// ───────────────────────────────────────────────────────────────────────────
+const from = "Ann@from.example.com"
 
-func spfResult(r transport.SPFResult) *transport.SPFCheckResult {
-	return &transport.SPFCheckResult{Result: r}
+func spf(r transport.SPFResult, domain string) *transport.SPFCheckResult {
+	return &transport.SPFCheckResult{Result: r, Domain: domain}
 }
 
-func dkimResult(valid bool, nSigs int) *transport.DKIMVerificationResult {
-	if nSigs == 0 {
-		return nil
-	}
-	sigs := make([]transport.DKIMSignatureResult, nSigs)
-	for i := range sigs {
-		sigs[i] = transport.DKIMSignatureResult{Valid: valid, Domain: "from.example.com"}
-	}
-	return &transport.DKIMVerificationResult{Valid: valid, Signatures: sigs}
+func dkim(sigs ...transport.DKIMSignatureResult) *transport.DKIMVerificationResult {
+	return &transport.DKIMVerificationResult{Signatures: sigs}
 }
 
-// TestComputeSenderCheck tests all priority rules described in the design,
-// including both directions of overlap (spf-pass+dkim-fail and
-// dkim-pass+spf-fail both yield "domain").
 func TestComputeSenderCheck(t *testing.T) {
-	tests := []struct {
-		name      string
-		nostr     bool
-		spf       *transport.SPFCheckResult
-		dkim      *transport.DKIMVerificationResult
-		wantCheck string
-	}{
-		// Priority 1: Nostr wins over everything.
-		{
-			name:      "nostr verified => nostr",
-			nostr:     true,
-			spf:       spfResult(transport.SPFFail),
-			dkim:      dkimResult(false, 1),
-			wantCheck: "nostr",
-		},
-		{
-			name:      "nostr verified with no checks => nostr",
-			nostr:     true,
-			wantCheck: "nostr",
-		},
-
-		// Priority 2: at least one pass => "domain".
-		{
-			name:      "dkim pass + spf fail => domain",
-			nostr:     false,
-			spf:       spfResult(transport.SPFFail),
-			dkim:      dkimResult(true, 1),
-			wantCheck: "domain",
-		},
-		{
-			name:      "spf pass + dkim fail => domain",
-			nostr:     false,
-			spf:       spfResult(transport.SPFPass),
-			dkim:      dkimResult(false, 1),
-			wantCheck: "domain",
-		},
-		{
-			name:      "spf pass + no dkim => domain",
-			nostr:     false,
-			spf:       spfResult(transport.SPFPass),
-			dkim:      nil,
-			wantCheck: "domain",
-		},
-		{
-			name:      "dkim pass + no spf => domain",
-			nostr:     false,
-			spf:       nil,
-			dkim:      dkimResult(true, 1),
-			wantCheck: "domain",
-		},
-		{
-			name:      "spf pass + dkim pass => domain",
-			nostr:     false,
-			spf:       spfResult(transport.SPFPass),
-			dkim:      dkimResult(true, 1),
-			wantCheck: "domain",
-		},
-
-		// Priority 3: a check ran and failed, none passed => "failed".
-		{
-			name:      "spf fail + no dkim => failed",
-			nostr:     false,
-			spf:       spfResult(transport.SPFFail),
-			dkim:      nil,
-			wantCheck: "failed",
-		},
-		{
-			name:      "dkim fail + no spf => failed",
-			nostr:     false,
-			spf:       nil,
-			dkim:      dkimResult(false, 1),
-			wantCheck: "failed",
-		},
-		{
-			name:      "spf fail + dkim fail => failed",
-			nostr:     false,
-			spf:       spfResult(transport.SPFFail),
-			dkim:      dkimResult(false, 1),
-			wantCheck: "failed",
-		},
-		{
-			name:      "spf softfail + dkim fail => failed",
-			nostr:     false,
-			spf:       spfResult(transport.SPFSoftFail),
-			dkim:      dkimResult(false, 1),
-			wantCheck: "failed",
-		},
-
-		// Priority 4: nothing ran or only neutral/none result => "none".
-		{
-			name:      "no checks at all => none",
-			nostr:     false,
-			spf:       nil,
-			dkim:      nil,
-			wantCheck: "none",
-		},
-		{
-			name:      "spf none result + no dkim => none",
-			nostr:     false,
-			spf:       spfResult(transport.SPFNone),
-			dkim:      nil,
-			wantCheck: "none",
-		},
-		{
-			name:      "spf neutral + no dkim => none",
-			nostr:     false,
-			spf:       spfResult(transport.SPFNeutral),
-			dkim:      nil,
-			wantCheck: "none",
-		},
-		{
-			name:      "empty spf result + no dkim => none",
-			nostr:     false,
-			spf:       spfResult(""),
-			dkim:      nil,
-			wantCheck: "none",
-		},
-		{
-			name:      "dkim result with no signatures + spf none => none",
-			nostr:     false,
-			spf:       spfResult(transport.SPFNone),
-			dkim:      &transport.DKIMVerificationResult{Valid: false, Signatures: nil},
-			wantCheck: "none",
-		},
+	good := func(d string) transport.DKIMSignatureResult {
+		return transport.DKIMSignatureResult{Domain: d, Valid: true, CoversSubject: true}
 	}
-
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			got := ComputeSenderCheck(tc.nostr, tc.spf, tc.dkim)
-			if got != tc.wantCheck {
-				t.Errorf("ComputeSenderCheck(nostr=%v, spf=%v, dkim=%v) = %q, want %q",
-					tc.nostr, tc.spf, tc.dkim, got, tc.wantCheck)
-			}
-		})
+	broken := func(d string) transport.DKIMSignatureResult {
+		return transport.DKIMSignatureResult{Domain: d, Broken: true, CoversSubject: true}
+	}
+	own := "from.example.com"
+	twice := dkim(good(own))
+	twice.Ambiguous = true
+	for name, c := range map[string]struct {
+		nostr bool
+		spf   *transport.SPFCheckResult
+		dkim  *transport.DKIMVerificationResult
+		want  string
+	}{
+		"nostr wins":                         {true, spf(transport.SPFFail, own), dkim(broken(own)), "nostr"},
+		"signed by its domain":               {false, nil, dkim(good(own)), "domain"},
+		"signed by the domain above":         {false, nil, dkim(good("Example.com")), "domain"},
+		"signed by its domain and another":   {false, nil, dkim(good("list.example"), good(own)), "domain"},
+		"signed, sent by another server":     {false, spf(transport.SPFFail, own), dkim(good(own)), "domain"},
+		"sent by its server":                 {false, spf(transport.SPFPass, own), nil, "domain"},
+		"SIGNED BY A STRANGER":               {false, nil, dkim(good("evil.example")), "none"},
+		"signed by a look-alike":             {false, nil, dkim(good("om")), "none"},
+		"signed by a name that ends alike":   {false, nil, dkim(good("m.example.com")), "none"},
+		"signed by a domain below":           {false, nil, dkim(good("a.from.example.com")), "none"},
+		"SENT BY A STRANGER'S SERVER":        {false, spf(transport.SPFPass, "evil.example"), nil, "none"},
+		"a header line twice":                {false, nil, twice, "none"},
+		"the subject is not signed":          {false, nil, dkim(transport.DKIMSignatureResult{Domain: own, Valid: true}), "none"},
+		"changed on the way":                 {false, nil, dkim(broken(own)), "failed"},
+		"changed and signed by a list":       {false, nil, dkim(broken(own), good("list.example")), "none"},
+		"a stranger's broken signature":      {false, nil, dkim(broken("evil.example")), "none"},
+		"no key to be found":                 {false, nil, dkim(transport.DKIMSignatureResult{Domain: own}), "none"},
+		"its domain refuses the server":      {false, spf(transport.SPFFail, own), nil, "failed"},
+		"its domain half refuses the server": {false, spf(transport.SPFSoftFail, own), nil, "failed"},
+		"a stranger's refuses the server":    {false, spf(transport.SPFFail, "evil.example"), nil, "none"},
+		"no opinion":                         {false, spf(transport.SPFNeutral, own), dkim(), "none"},
+		"nothing checked":                    {false, nil, nil, "none"},
+	} {
+		if got := ComputeSenderCheck(c.nostr, c.spf, c.dkim, from); got != c.want {
+			t.Errorf("%s: %q, want %q", name, got, c.want)
+		}
 	}
 }

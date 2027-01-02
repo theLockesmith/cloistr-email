@@ -667,7 +667,7 @@ func receivedRecord(
 	}
 
 	// sender_check: derive from Nostr, SPF and DKIM results.
-	sc := storage.ComputeSenderCheck(nostrVerified, spfResult, dkimResult)
+	sc := storage.ComputeSenderCheck(nostrVerified, spfResult, dkimResult, parsed.From)
 	email.SenderCheck = &sc
 
 	return email

@@ -68,13 +68,6 @@ type SMTPServerConfig struct {
 	// SPFFailAction determines what happens when SPF fails
 	// "reject" = reject the message, "tag" = accept but tag, "none" = ignore
 	SPFFailAction string
-
-	// EnableDKIM enables DKIM signature verification for incoming mail
-	EnableDKIM bool
-
-	// DKIMFailAction determines what happens when DKIM fails
-	// "reject" = reject the message, "tag" = accept but tag, "none" = ignore
-	DKIMFailAction string
 }
 
 // DefaultSMTPServerConfig returns sensible defaults for the SMTP server
@@ -138,7 +131,8 @@ func WithSPFValidator(v *SPFValidator) SMTPServerOption {
 	}
 }
 
-// WithDKIMVerifier adds DKIM verification to the SMTP server
+// WithDKIMVerifier makes the SMTP server check DKIM signatures, for the label on
+// the letter
 func WithDKIMVerifier(v *DKIMVerifier) SMTPServerOption {
 	return func(s *SMTPServer) {
 		s.dkimVerifier = v
@@ -580,29 +574,12 @@ func (s *smtpSession) Data(r io.Reader) error {
 		}
 	}
 
-	// Perform DKIM verification if enabled
+	// DKIM only says whose signature the letter has; nothing is refused for it.
 	var dkimResult *DKIMVerificationResult
-	if s.backend.server.dkimVerifier != nil && s.backend.server.config.EnableDKIM {
+	if s.backend.server.dkimVerifier != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		dkimResult = s.backend.server.dkimVerifier.Verify(ctx, data)
 		cancel()
-
-		s.logger.Debug("DKIM verification result",
-			zap.Bool("valid", dkimResult.Valid),
-			zap.Int("signatures", len(dkimResult.Signatures)))
-
-		// Handle DKIM failure based on policy
-		if !dkimResult.Valid && s.backend.server.config.DKIMFailAction == "reject" {
-			// Only reject if there were signatures that failed verification
-			// Don't reject unsigned mail
-			if len(dkimResult.Signatures) > 0 {
-				return &smtp.SMTPError{
-					Code:         550,
-					EnhancedCode: smtp.EnhancedCode{5, 7, 20},
-					Message:      fmt.Sprintf("DKIM verification failed: %s", dkimResult.Error),
-				}
-			}
-		}
 	}
 
 	if err := s.handOver(dkimResult, data); err != nil {
@@ -686,7 +663,7 @@ func dkimResultString(r *DKIMVerificationResult) string {
 	if r == nil {
 		return "none"
 	}
-	if r.Valid {
+	if r.Valid() {
 		return "pass"
 	}
 	if len(r.Signatures) == 0 {
@@ -707,7 +684,7 @@ func contextWithVerificationResults(ctx context.Context, spf *SPFCheckResult, dk
 	}
 	if dkim != nil {
 		// dkimResultKey is defined in dkim_verify.go
-		ctx = context.WithValue(ctx, dkimResultKeyType("dkim_result"), dkim)
+		ctx = context.WithValue(ctx, dkimResultKey, dkim)
 	}
 	return ctx
 }

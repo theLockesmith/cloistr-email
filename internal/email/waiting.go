@@ -113,8 +113,7 @@ func (s *Service) TellGivenUp(ctx context.Context, m *transport.QueuedMessage) e
 		ToAddress:     m.From,
 		Subject:       title,
 		Body:          givenUpText(about+" of "+m.CreatedAt.UTC().Format("2 January 2006"), m.Failed),
-		// Written here, so it is certainly from this domain.
-		SenderCheck: stringPtr("domain"),
+		SenderCheck: stringPtr("own"), // written here, signed by nobody
 		Direction:   "received",
 		Folder:      "INBOX",
 		Status:      "active",

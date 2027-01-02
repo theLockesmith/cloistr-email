@@ -73,40 +73,20 @@ func collectRefIDsNorm(inReplyTo, references *string) []string {
 	return out
 }
 
-// ComputeSenderCheck derives the sender_check value from receipt-time results.
-// Rules (in priority order):
-//  1. Nostr signature verified for the From address → "nostr"
-//  2. DKIM passes, or SPF passes → "domain"
-//     (a PASS on either wins, so forwarded mail is not warned about)
-//  3. At least one of SPF/DKIM ran AND at least one result was an explicit
-//     failure AND none passed → "failed"
-//  4. Otherwise → "none"
-func ComputeSenderCheck(
-	nostrVerified bool,
-	spfResult *transport.SPFCheckResult,
-	dkimResult *transport.DKIMVerificationResult,
-) string {
-	if nostrVerified {
+// ComputeSenderCheck is what a received message shows about its sender, for the
+// address in From:
+//   - "nostr": a Nostr signature for the address
+//   - "domain": the address's own domain signed it (DKIM) or sent it (SPF)
+//   - "failed": that domain signed another message, or says the server that
+//     sent this one may not, and neither check passed
+//   - "none": nobody knows. Also when another domain signed: everybody can.
+func ComputeSenderCheck(nostrVerified bool, spf *transport.SPFCheckResult, dkim *transport.DKIMVerificationResult, from string) string {
+	switch {
+	case nostrVerified:
 		return "nostr"
-	}
-
-	// "SPF none or neutral" → "none" per the design; only an explicit pass or
-	// fail (including softfail, temperror, permerror) counts as "ran".
-	spfRan := spfResult != nil &&
-		spfResult.Result != transport.SPFNone &&
-		spfResult.Result != transport.SPFNeutral &&
-		spfResult.Result != ""
-	spfPass := spfResult != nil && spfResult.Result == transport.SPFPass
-	spfFail := spfRan && !spfPass
-
-	dkimRan := dkimResult != nil && len(dkimResult.Signatures) > 0
-	dkimPass := dkimResult != nil && dkimResult.Valid
-	dkimFail := dkimRan && !dkimPass
-
-	if spfPass || dkimPass {
+	case dkim.SignedFor(from), spf.Passed(from):
 		return "domain"
-	}
-	if (spfFail || dkimFail) && !spfPass && !dkimPass {
+	case dkim.BrokenFor(from), spf.Failed(from):
 		return "failed"
 	}
 	return "none"

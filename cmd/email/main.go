@@ -388,6 +388,7 @@ func main() {
 		// abuse signal; they are still delivered. Spam complaints are only recorded.
 		smtpServer = transport.NewSMTPServer(smtpConfig, inboundProcessor, inboundProcessor, logger,
 			transport.WithBounceHandler(bounceHandler),
+			transport.WithDKIMVerifier(transport.NewDKIMVerifier(logger)),
 			transport.WithFBLHandler(fblHandler))
 	}
 

@@ -215,7 +215,8 @@ type GetEmailResponseV2 struct {
 	NostrVerifiedAt string `json:"nostr_verified_at,omitempty"`
 
 	// Conversation (migration 015). ThreadID opens /email/thread/{id};
-	// SenderCheck is nostr, domain, failed or none, absent for older mail.
+	// SenderCheck is nostr, domain, failed, none or own (Mail's own notices),
+	// absent for older mail.
 	ThreadID    string `json:"thread_id,omitempty"`
 	SenderCheck string `json:"sender_check,omitempty"`
 	// Direction is "sent" or "received"; OwnAddresses are the user's own. The
