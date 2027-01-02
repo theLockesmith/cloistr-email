@@ -138,6 +138,8 @@ k8s/                        Kubernetes manifests
 | `NSECBUNKER_URL` | - | Bunker connection URL |
 | `NIP46_TIMEOUT` | `30s` | Auth timeout |
 | `MAIL_SIGNER_URL` | required | Cloistr signer, for session fallback |
+| `SIGNER_INTERNAL_URL` | required | Where the signer says whose sign-ins it has ended, e.g. `http://signer:7779`; `none` without one |
+| `SIGNER_INTERNAL_API_SECRET` | - | Mail's own secret for asking, at least 32 characters; required unless the address is `none` |
 | `MAIL_NOSTRCONNECT_RELAY` | required | Relay for the signer-as-bunker bootstrap |
 | `CLOISTR_ME_URL` | required | cloistr-me internal API, for address verification |
 

@@ -74,6 +74,14 @@ func (m *memStore) DeleteSession(_ context.Context, id string) error {
 	return nil
 }
 
+func (m *memStore) RenewSession(_ context.Context, s *auth.Session, oldToken string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	delete(m.sessions, oldToken)
+	m.sessions[s.Token] = *s
+	return nil
+}
+
 func (m *memStore) SetNIP46Challenge(_ context.Context, id string, d *auth.ChallengeData, _ time.Duration) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()

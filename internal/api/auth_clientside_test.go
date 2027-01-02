@@ -84,6 +84,16 @@ func (m *mockStore) DeleteSession(_ context.Context, id string) error {
 	return nil
 }
 
+func (m *mockStore) RenewSession(ctx context.Context, s *auth.Session, oldToken string) error {
+	if err := m.SaveSession(ctx, s); err != nil {
+		return err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	delete(m.tokens, oldToken)
+	return nil
+}
+
 func (m *mockStore) SetNIP46Challenge(_ context.Context, nonce string, data *auth.ChallengeData, _ time.Duration) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()

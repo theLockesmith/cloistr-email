@@ -273,9 +273,8 @@ func (h *Handler) VerifyChallenge(w http.ResponseWriter, r *http.Request) {
 // RefreshToken handles POST /api/v1/auth/refresh.
 //
 // Validates the current bearer token, rotates it, and extends the session by
-// 24 hours. The old token is atomically invalidated: DeleteSession removes both
-// the session-by-ID key and the old token index in Redis before the new session
-// is persisted, so the old token cannot be accepted after this call.
+// 24 hours. The old token stops working with the same step that stores the new
+// one; if that fails, it still works.
 //
 // Refused once auth.MaxSessionAge has passed since the user signed in, so a
 // session cannot be extended forever.
@@ -295,7 +294,7 @@ func (h *Handler) RefreshToken(w http.ResponseWriter, r *http.Request) {
 	}
 	oldToken := parts[1]
 
-	session, err := h.auth.ValidateSession(ctx, oldToken)
+	session, err := h.auth.ValidateSessionFresh(ctx, oldToken)
 	if err != nil {
 		if h.sessionUnavailable(w, err) {
 			return
@@ -324,28 +323,16 @@ func (h *Handler) RefreshToken(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Delete old session: this removes both `session:<ID>` and
-	// `session:token:<oldToken>` from Redis, so the old token is dead.
-	//
 	// A signer token has no stored session, so no ID, and gets a new one: under
-	// an empty ID every such user would share one record. Earlier versions did
-	// that, so deleting the empty ID could sign out somebody else.
+	// an empty ID every such user would share one record.
 	if session.ID == "" {
 		session.ID = uuid.New().String()
-	} else if err := h.sessions.DeleteSession(ctx, session.ID); err != nil {
-		h.logger.Error("RefreshToken: failed to delete old session", zap.Error(err))
-		errors.InternalError("INTERNAL_ERROR", "session refresh failed").WriteResponse(w)
-		return
 	}
-
-	// Re-save session with rotated token and extended expiry.
-	// SaveSession writes a fresh `session:token:<newToken>` index.
 	session.Token = newToken
 	session.ExpiresAt = now.Add(24 * time.Hour)
-
-	if err := h.sessions.SaveSession(ctx, session); err != nil {
-		h.logger.Error("RefreshToken: failed to save refreshed session", zap.Error(err))
-		errors.InternalError("INTERNAL_ERROR", "session refresh failed").WriteResponse(w)
+	if err := h.sessions.RenewSession(ctx, session, oldToken); err != nil {
+		h.logger.Error("RefreshToken: failed to renew the session", zap.Error(err))
+		errors.ServiceUnavailable("SESSION_RENEWAL_UNAVAILABLE", "cannot renew the session right now, try again shortly", 30).WriteResponse(w)
 		return
 	}
 

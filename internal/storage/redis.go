@@ -93,6 +93,27 @@ func (s *RedisSessionStore) SaveSession(ctx context.Context, session *auth.Sessi
 	return nil
 }
 
+// RenewSession stores a session under its new token and drops the old one. In
+// one transaction: if it fails, the old token still works and nobody is signed
+// out by it.
+func (s *RedisSessionStore) RenewSession(ctx context.Context, session *auth.Session, oldToken string) error {
+	data, err := json.Marshal(session)
+	if err != nil {
+		return fmt.Errorf("failed to marshal session: %w", err)
+	}
+	ttl := time.Until(session.ExpiresAt)
+	_, err = s.client.TxPipelined(ctx, func(p redis.Pipeliner) error {
+		p.Set(ctx, sessionPrefix+session.ID, data, ttl)
+		p.Set(ctx, sessionTokenPrefix+session.Token, session.ID, ttl)
+		p.Del(ctx, sessionTokenPrefix+oldToken)
+		return nil
+	})
+	if err != nil {
+		return fmt.Errorf("failed to renew session: %w", err)
+	}
+	return nil
+}
+
 // GetSession retrieves a session from Redis by ID
 func (s *RedisSessionStore) GetSession(ctx context.Context, sessionID string) (*auth.Session, error) {
 	s.logger.Debug("Getting session")

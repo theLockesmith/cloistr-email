@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"git.aegis-hq.xyz/coldforge/cloistr-common/platform"
+	"git.aegis-hq.xyz/coldforge/cloistr-common/sessionsended"
 	"git.aegis-hq.xyz/coldforge/cloistr-email/internal/abuse"
 	"git.aegis-hq.xyz/coldforge/cloistr-email/internal/api"
 	"git.aegis-hq.xyz/coldforge/cloistr-email/internal/auth"
@@ -87,6 +88,9 @@ func main() {
 			if _, err := db.PurgeSendLog(context.Background()); err != nil {
 				logger.Error("purging the send log failed", zap.Error(err))
 			}
+			if err := db.SessionEnds().Purge(context.Background()); err != nil {
+				logger.Error("purging ended sign-ins failed", zap.Error(err))
+			}
 			if err := db.BackfillThreads(context.Background()); err != nil {
 				logger.Error("thread backfill failed", zap.Error(err))
 			}
@@ -106,6 +110,15 @@ func main() {
 	// misses. Both URLs are required by config.Load.
 	authHandler.WithSignerURL(cfg.SignerURL)
 	logger.Info("Signer session fallback enabled", zap.String("signer_url", cfg.SignerURL))
+	// Sign-ins that are over at the signer end here too.
+	ended, err := sessionsended.New(sessionsended.Config{
+		URL: cfg.SignerInternalURL, Secret: cfg.SignerInternalSecret, Store: db.SessionEnds(),
+	})
+	if err != nil {
+		logger.Fatal("Cannot ask the signer about ended sign-ins", zap.Error(err))
+	}
+	authHandler.WithEndedSignIns(ended)
+	logger.Info("Sessions end with the signer's", zap.Bool("asks_signer", cfg.SignerInternalURL != "none"))
 	// Initialize relay preferences client (cloistr-common integration)
 	relayClient, err := relays.NewClient(logger)
 	if err != nil {

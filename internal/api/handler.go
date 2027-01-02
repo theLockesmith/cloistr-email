@@ -127,7 +127,11 @@ func (h *Handler) AuthMiddleware(next http.Handler) http.Handler {
 		}
 
 		// Validate session
-		session, err := h.auth.ValidateSession(r.Context(), token)
+		validate := h.auth.ValidateSessionFresh
+		if r.Method == http.MethodGet || r.Method == http.MethodHead {
+			validate = h.auth.ValidateSession
+		}
+		session, err := validate(r.Context(), token)
 		if err != nil {
 			if h.sessionUnavailable(w, err) {
 				return

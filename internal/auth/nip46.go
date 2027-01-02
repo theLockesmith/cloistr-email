@@ -7,9 +7,11 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 
+	"git.aegis-hq.xyz/coldforge/cloistr-common/sessionsended"
 	"go.uber.org/zap"
 )
 
@@ -17,6 +19,7 @@ import (
 type signerSessionEntry struct {
 	pubkey  string
 	expires time.Time
+	askedAt time.Time // when the signer vouched for it
 }
 
 // NIP46Handler checks sessions: Mail's own, and those of the Cloistr signer. It
@@ -31,7 +34,21 @@ type NIP46Handler struct {
 	httpClient   *http.Client
 	sessionMu    sync.RWMutex
 	sessionCache map[string]signerSessionEntry
+
+	ended EndedSignIns // nil: nobody to ask
 }
+
+// EndedSignIns says whether a sign-in is over at the signer: signed out
+// everywhere, password changed, account recovered or deleted since. Satisfied
+// by *sessionsended.Client.
+type EndedSignIns interface {
+	Check(ctx context.Context, pubkey string, signedInAt time.Time) (sessionsended.Result, error)
+	CheckFresh(ctx context.Context, pubkey string, signedInAt time.Time) (sessionsended.Result, error)
+}
+
+// WithEndedSignIns makes sessions end with the signer's. Call it before the
+// handler is used.
+func (h *NIP46Handler) WithEndedSignIns(e EndedSignIns) { h.ended = e }
 
 // SessionStore interface for managing sessions
 type SessionStore interface {
@@ -39,6 +56,9 @@ type SessionStore interface {
 	GetSession(ctx context.Context, sessionID string) (*Session, error)
 	GetSessionByToken(ctx context.Context, token string) (*Session, error)
 	DeleteSession(ctx context.Context, sessionID string) error
+	// RenewSession stores a session under its new token and drops the old one,
+	// both or neither.
+	RenewSession(ctx context.Context, session *Session, oldToken string) error
 	SetNIP46Challenge(ctx context.Context, challengeID string, data *ChallengeData, ttl time.Duration) error
 	GetNIP46Challenge(ctx context.Context, challengeID string) (*ChallengeData, error)
 	DeleteNIP46Challenge(ctx context.Context, challengeID string) error
@@ -97,14 +117,50 @@ func (h *NIP46Handler) WithSignerURL(signerURL string) {
 	h.signerURL = signerURL
 }
 
-// ValidateSession validates an existing session token.
+// ValidateSession validates a session token for reading: a sign-in that is over
+// at the signer is noticed within two minutes.
+func (h *NIP46Handler) ValidateSession(ctx context.Context, token string) (*Session, error) {
+	return h.validate(ctx, token, false)
+}
+
+// ValidateSessionFresh is ValidateSession before a write, a send or a renewal:
+// within 30 seconds.
+func (h *NIP46Handler) ValidateSessionFresh(ctx context.Context, token string) (*Session, error) {
+	return h.validate(ctx, token, true)
+}
+
+func (h *NIP46Handler) validate(ctx context.Context, token string, fresh bool) (*Session, error) {
+	session, err := h.findSession(ctx, token)
+	if err != nil || h.ended == nil {
+		return session, err
+	}
+	check := h.ended.Check
+	if fresh {
+		check = h.ended.CheckFresh
+	}
+	signedInAt := session.SignedInAt
+	if signedInAt.IsZero() { // stored before the field existed
+		signedInAt = session.CreatedAt
+	}
+	// When the signer cannot tell, the session goes on: the client logs why.
+	r, _ := check(ctx, strings.ToLower(session.UserID), signedInAt)
+	if r.State != sessionsended.Ended && r.State != sessionsended.Gone {
+		return session, nil
+	}
+	if err := h.Logout(context.WithoutCancel(ctx), session); err != nil {
+		h.logger.Warn("An ended session is refused but still stored", zap.Error(err))
+	}
+	return nil, fmt.Errorf("the sign-in is over at the signer")
+}
+
+// findSession looks a token up, here or at the signer.
 //
 // Primary path: Redis lookup (NIP-46 bunker and NIP-07 client-side sessions).
 // Fallback path: when the Redis lookup misses AND signerURL is configured,
 // the token is validated against the Cloistr signer /api/v1/users/me endpoint.
 // A transient in-memory-cached Session is returned; it is never persisted to
 // Redis so the existing write paths are untouched.
-func (h *NIP46Handler) ValidateSession(ctx context.Context, token string) (*Session, error) {
+func (h *NIP46Handler) findSession(ctx context.Context, token string) (*Session, error) {
 	h.logger.Debug("Validating session token")
 
 	session, err := h.sessionStore.GetSessionByToken(ctx, token)
@@ -154,15 +210,19 @@ func (h *NIP46Handler) validateSignerSession(ctx context.Context, token string) 
 	h.sessionMu.RLock()
 	if e, ok := h.sessionCache[cacheKey]; ok && time.Now().Before(e.expires) {
 		h.sessionMu.RUnlock()
-		now := time.Now()
 		return &Session{
-			UserID:    e.pubkey,
-			Token:     token,
-			ExpiresAt: e.expires,
-			CreatedAt: now,
+			UserID:     e.pubkey,
+			Token:      token,
+			ExpiresAt:  e.expires,
+			CreatedAt:  e.askedAt,
+			SignedInAt: e.askedAt,
 		}, nil
 	}
 	h.sessionMu.RUnlock()
+
+	// The signer vouches for the token at this moment, not later: what ends after
+	// it also ends a session of ours that is made from this answer.
+	askedAt := time.Now()
 
 	// Call GET <signerURL>/api/v1/users/me with the token forwarded as both
 	// an auth_token cookie and an Authorization: Bearer header.
@@ -203,16 +263,17 @@ func (h *NIP46Handler) validateSignerSession(ctx context.Context, token string) 
 
 	// Populate in-memory cache.
 	h.sessionMu.Lock()
-	h.sessionCache[cacheKey] = signerSessionEntry{pubkey: body.Pubkey, expires: now.Add(2 * time.Minute)}
+	h.sessionCache[cacheKey] = signerSessionEntry{pubkey: body.Pubkey, askedAt: askedAt, expires: now.Add(2 * time.Minute)}
 	h.sessionMu.Unlock()
 
 	h.logger.Debug("signer session validated", zap.String("pubkey", body.Pubkey[:min(16, len(body.Pubkey))]+"..."))
 
 	return &Session{
-		UserID:    body.Pubkey,
-		Token:     token,
-		ExpiresAt: expiry,
-		CreatedAt: now,
+		UserID:     body.Pubkey,
+		Token:      token,
+		ExpiresAt:  expiry,
+		CreatedAt:  askedAt,
+		SignedInAt: askedAt,
 	}, nil
 }
 

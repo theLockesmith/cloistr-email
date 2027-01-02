@@ -9,10 +9,11 @@ import (
 func setRequired(t *testing.T) {
 	t.Helper()
 	for k, v := range map[string]string{
-		"DATABASE_URL":    "postgres://u:p@localhost/db",
-		"REDIS_URL":       "redis://localhost:6379",
-		"MAIL_SIGNER_URL": "http://signer:7777",
-		"CLOISTR_ME_URL":  "http://me:8080",
+		"DATABASE_URL":        "postgres://u:p@localhost/db",
+		"REDIS_URL":           "redis://localhost:6379",
+		"MAIL_SIGNER_URL":     "http://signer:7777",
+		"SIGNER_INTERNAL_URL": "none",
+		"CLOISTR_ME_URL":      "http://me:8080",
 	} {
 		t.Setenv(k, v)
 	}
@@ -32,7 +33,7 @@ func TestLoadReadsServiceURLs(t *testing.T) {
 // An unset service URL must refuse to start, naming the variable, rather
 // than fall back to a production address.
 func TestLoadRefusesUnsetServiceURL(t *testing.T) {
-	for _, key := range []string{"MAIL_SIGNER_URL", "CLOISTR_ME_URL"} {
+	for _, key := range []string{"MAIL_SIGNER_URL", "CLOISTR_ME_URL", "SIGNER_INTERNAL_URL"} {
 		t.Run(key, func(t *testing.T) {
 			setRequired(t)
 			t.Setenv(key, "")

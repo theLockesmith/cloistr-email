@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"git.aegis-hq.xyz/coldforge/cloistr-common/sessionsended"
 	"github.com/joho/godotenv"
 )
 
@@ -103,6 +104,11 @@ type Config struct {
 	// Required (MAIL_SIGNER_URL): there is no built-in production address.
 	SignerURL string
 
+	// SignerInternalURL is where the signer says whose sign-ins it has ended, or
+	// "none"; SignerInternalSecret is Mail's own secret for asking.
+	SignerInternalURL    string
+	SignerInternalSecret string
+
 	// Logging
 	LogLevel string
 
@@ -173,6 +179,9 @@ func Load() (*Config, error) {
 		// Unified-auth signer URL. Required: an unset value must not silently
 		// point a non-production deployment at the production signer.
 		SignerURL: getEnvRequired("MAIL_SIGNER_URL"),
+
+		SignerInternalURL:    getEnvRequired(sessionsended.EnvURL),
+		SignerInternalSecret: getEnv(sessionsended.EnvSecret, ""),
 
 		// Logging
 		LogLevel: getEnv("LOG_LEVEL", "info"),

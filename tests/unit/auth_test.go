@@ -56,6 +56,11 @@ func (m *MockSessionStore) DeleteSession(ctx context.Context, sessionID string) 
 	return nil
 }
 
+func (m *MockSessionStore) RenewSession(ctx context.Context, session *auth.Session, oldToken string) error {
+	delete(m.tokens, oldToken)
+	return m.SaveSession(ctx, session)
+}
+
 func (m *MockSessionStore) SetNIP46Challenge(ctx context.Context, challengeID string, data *auth.ChallengeData, ttl time.Duration) error {
 	m.challenges[challengeID] = data
 	return nil
