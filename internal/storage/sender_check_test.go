@@ -18,10 +18,10 @@ func dkim(sigs ...transport.DKIMSignatureResult) *transport.DKIMVerificationResu
 
 func TestComputeSenderCheck(t *testing.T) {
 	good := func(d string) transport.DKIMSignatureResult {
-		return transport.DKIMSignatureResult{Domain: d, Valid: true, CoversSubject: true}
+		return transport.DKIMSignatureResult{Domain: d, Valid: true, CoversShown: true}
 	}
 	broken := func(d string) transport.DKIMSignatureResult {
-		return transport.DKIMSignatureResult{Domain: d, Broken: true, CoversSubject: true}
+		return transport.DKIMSignatureResult{Domain: d, Broken: true, CoversShown: true}
 	}
 	own := "from.example.com"
 	twice := dkim(good(own))
@@ -37,14 +37,14 @@ func TestComputeSenderCheck(t *testing.T) {
 		"signed by the domain above":         {false, nil, dkim(good("Example.com")), "domain"},
 		"signed by its domain and another":   {false, nil, dkim(good("list.example"), good(own)), "domain"},
 		"signed, sent by another server":     {false, spf(transport.SPFFail, own), dkim(good(own)), "domain"},
-		"sent by its server":                 {false, spf(transport.SPFPass, own), nil, "domain"},
+		"sent by its server":                 {false, spf(transport.SPFPass, own), nil, "server"},
 		"SIGNED BY A STRANGER":               {false, nil, dkim(good("evil.example")), "none"},
 		"signed by a look-alike":             {false, nil, dkim(good("om")), "none"},
 		"signed by a name that ends alike":   {false, nil, dkim(good("m.example.com")), "none"},
 		"signed by a domain below":           {false, nil, dkim(good("a.from.example.com")), "none"},
 		"SENT BY A STRANGER'S SERVER":        {false, spf(transport.SPFPass, "evil.example"), nil, "none"},
 		"a header line twice":                {false, nil, twice, "none"},
-		"the subject is not signed":          {false, nil, dkim(transport.DKIMSignatureResult{Domain: own, Valid: true}), "none"},
+		"what is shown is not signed":        {false, nil, dkim(transport.DKIMSignatureResult{Domain: own, Valid: true}), "none"},
 		"changed on the way":                 {false, nil, dkim(broken(own)), "failed"},
 		"changed and signed by a list":       {false, nil, dkim(broken(own), good("list.example")), "none"},
 		"a stranger's broken signature":      {false, nil, dkim(broken("evil.example")), "none"},
@@ -52,6 +52,8 @@ func TestComputeSenderCheck(t *testing.T) {
 		"its domain refuses the server":      {false, spf(transport.SPFFail, own), nil, "failed"},
 		"its domain half refuses the server": {false, spf(transport.SPFSoftFail, own), nil, "failed"},
 		"a stranger's refuses the server":    {false, spf(transport.SPFFail, "evil.example"), nil, "none"},
+		"SPF: DNS did not answer":            {false, spf(transport.SPFTempError, own), nil, "none"},
+		"SPF: a rule nobody can read":        {false, spf(transport.SPFPermError, own), nil, "none"},
 		"no opinion":                         {false, spf(transport.SPFNeutral, own), dkim(), "none"},
 		"nothing checked":                    {false, nil, nil, "none"},
 	} {

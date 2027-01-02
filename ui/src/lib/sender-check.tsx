@@ -29,6 +29,8 @@ export function senderCheckNote(senderCheck: string | undefined, address: string
     case 'domain':
       // It proves which domain sent it, not that the person or the text is honest.
       return { level: 'quiet', text: `Signed by ${address.slice(address.lastIndexOf('@') + 1).replace(/>$/, '')}` }
+    case 'server': // unsigned, but sent by a server the domain names
+      return { level: 'quiet', text: `Sent by a server of ${address.slice(address.lastIndexOf('@') + 1).replace(/>$/, '')}` }
     default:
       return { level: 'quiet', text: 'Sender not verified' }
   }

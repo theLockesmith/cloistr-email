@@ -5,6 +5,7 @@ describe('what is said about the sender', () => {
   it.each([
     ['domain', 'info@bank.example', 'quiet', 'Signed by bank.example'],
     ['domain', 'Bank <info@bank.example>', 'quiet', 'Signed by bank.example'],
+    ['server', 'info@bank.example', 'quiet', 'Sent by a server of bank.example'],
     ['none', 'info@bank.example', 'quiet', 'Sender not verified'],
     [undefined, 'info@bank.example', 'quiet', 'Sender not verified'],
     ['something new', 'info@bank.example', 'quiet', 'Sender not verified'],

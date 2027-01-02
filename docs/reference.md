@@ -124,6 +124,8 @@ k8s/                        Kubernetes manifests
 | `DKIM_SELECTOR` | - | DKIM selector |
 | `DKIM_PRIVATE_KEY` | - | PEM private key |
 
+**Incoming mail** is checked too, for the note beside the sender, and never refused for it. "Signed by example.org" means: the domain of the From address, or the one above it, signed the letter, and nobody else can have added words to it. That needs the subject, To and Cc to be signed, no shown header line to be there twice, and, when the letter as a whole is one file, its content type and name. It does not say that the person or the text is honest. Limit: where the content type of an ordinary letter is not signed (some providers leave it out), somebody who resends the letter can hide or garble a part of the signed text, not add to it.
+
 ### Storage
 
 | Variable | Default | Description |

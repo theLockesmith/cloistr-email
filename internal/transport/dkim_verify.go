@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"mime"
 	"net"
 	"net/mail"
 	"slices"
@@ -30,11 +31,16 @@ type DKIMVerificationResult struct {
 type DKIMSignatureResult struct {
 	Domain string // who signed (d=)
 	Valid  bool
-	// Broken: the message is not the one that was signed. Not set when the key
-	// could not be found or read.
+	// Broken: the message is not the one that was signed. Not set when that could
+	// not be found out.
 	Broken bool
-	// CoversSubject: the subject is part of what was signed.
-	CoversSubject bool
+	// CoversShown: nobody else can have added words to what is shown; see
+	// mustBeSigned.
+	CoversShown bool
+	// CoversType: the content type was signed. Without it somebody can still hide
+	// or garble signed text, with another boundary or character set. Kept in case
+	// that is to matter one day.
+	CoversType bool
 }
 
 // Valid reports whether anybody's signature is good. That alone says nothing
@@ -47,7 +53,7 @@ func (r *DKIMVerificationResult) Valid() bool {
 // as it is shown.
 func (r *DKIMVerificationResult) SignedFor(from string) bool {
 	return r != nil && !r.Ambiguous && slices.ContainsFunc(r.Signatures, func(s DKIMSignatureResult) bool {
-		return s.Valid && s.CoversSubject && speaksFor(s.Domain, from)
+		return s.Valid && s.CoversShown && speaksFor(s.Domain, from)
 	})
 }
 
@@ -84,12 +90,36 @@ func NewDKIMVerifier(logger *zap.Logger) *DKIMVerifier {
 }
 
 // shownOnce are the header lines of which one message may have only one.
-var shownOnce = []string{"From", "Sender", "Reply-To", "To", "Cc", "Date", "Subject", "Mime-Version", "Content-Type", "Content-Transfer-Encoding"}
+var shownOnce = []string{"From", "Sender", "Reply-To", "To", "Cc", "Date", "Subject", "Mime-Version", "Content-Type", "Content-Transfer-Encoding", "Content-Disposition"}
+
+// mustBeSigned names the header lines that put words on the page. The text
+// itself always is signed, From too: the library sees to both. Who resends a
+// signed letter can add or change every other line.
+func mustBeSigned(h mail.Header) []string {
+	names := []string{"Subject"}
+	need := func(name string) {
+		if h[name] != nil {
+			names = append(names, name)
+		}
+	}
+	// What is no address in them is shown as it is.
+	need("To")
+	need("Cc")
+	kind, _, err := mime.ParseMediaType(h.Get("Content-Type"))
+	if err == nil && !strings.HasPrefix(kind, "text/") && !strings.HasPrefix(kind, "multipart/") {
+		// The whole letter is shown as one file, under the name given here.
+		need("Content-Type")
+		need("Content-Disposition")
+	}
+	return names
+}
 
 // Verify checks the signatures of a message.
 func (v *DKIMVerifier) Verify(ctx context.Context, message []byte) *DKIMVerificationResult {
 	result := &DKIMVerificationResult{Ambiguous: true}
+	var needed []string
 	if m, err := mail.ReadMessage(bytes.NewReader(message)); err == nil {
+		needed = mustBeSigned(m.Header)
 		result.Ambiguous = slices.ContainsFunc(shownOnce, func(name string) bool { return len(m.Header[name]) > 1 })
 	}
 
@@ -102,11 +132,18 @@ func (v *DKIMVerifier) Verify(ctx context.Context, message []byte) *DKIMVerifica
 		return result
 	}
 	for _, c := range checked {
+		covered := func(name string) bool {
+			return slices.ContainsFunc(c.HeaderKeys, func(k string) bool { return strings.EqualFold(k, name) })
+		}
 		result.Signatures = append(result.Signatures, DKIMSignatureResult{
-			Domain:        c.Domain,
-			Valid:         c.Err == nil,
-			Broken:        c.Err != nil && !dkim.IsTempFail(c.Err) && !dkim.IsPermFail(c.Err),
-			CoversSubject: slices.ContainsFunc(c.HeaderKeys, func(k string) bool { return strings.EqualFold(k, "Subject") }),
+			Domain: c.Domain,
+			Valid:  c.Err == nil,
+			// The library never accepts a signature of only a part of the text (l=),
+			// and says so like a broken one. Nothing is known about such a letter.
+			Broken: c.Err != nil && !dkim.IsTempFail(c.Err) && !dkim.IsPermFail(c.Err) &&
+				!strings.Contains(c.Err.Error(), "body length"),
+			CoversShown: !slices.ContainsFunc(needed, func(name string) bool { return !covered(name) }),
+			CoversType:  covered("Content-Type"),
 		})
 	}
 	return result
