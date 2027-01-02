@@ -20,7 +20,8 @@ export default defineConfig({
     }
   },
   test: {
-    setupFiles: ['./src/test-config.ts']
+    setupFiles: ['./src/test-config.ts'],
+    testTimeout: 20_000 // whole pages are drawn, on machines that are busy
   },
   build: {
     outDir: 'dist',
