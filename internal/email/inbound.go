@@ -271,6 +271,9 @@ func (p *InboundProcessor) parseMessage(data []byte) (*ParsedMessage, error) {
 	if fromHeader := msg.Header.Get("From"); fromHeader != "" {
 		if addr, err := mail.ParseAddress(fromHeader); err == nil {
 			parsed.From = addr.Address
+			if needsQuotes(addr.Address) {
+				parsed.From = strings.Trim((&mail.Address{Address: addr.Address}).String(), "<>")
+			}
 		} else {
 			parsed.From = fromHeader
 		}
@@ -733,17 +736,26 @@ func parseAddressList(header string) []string {
 	var found []string
 	if addrs, err := mail.ParseAddressList(header); err == nil {
 		for _, a := range addrs {
-			found = append(found, a.Address)
+			if !needsQuotes(a.Address) {
+				found = append(found, a.Address)
+			}
 		}
 		return found
 	}
 	// One bad entry must not cost the others.
 	for _, part := range strings.FieldsFunc(header, func(r rune) bool { return r == ',' || r == ';' }) {
-		if a, err := mail.ParseAddress(strings.TrimSpace(part)); err == nil {
+		if a, err := mail.ParseAddress(strings.TrimSpace(part)); err == nil && !needsQuotes(a.Address) {
 			found = append(found, a.Address)
 		}
 	}
 	return found
+}
+
+// needsQuotes reports an address such as "call 555 0100"@x.example, whose name
+// part may be any words. The parser takes the quotes off.
+func needsQuotes(address string) bool {
+	a, err := mail.ParseAddress(address)
+	return err != nil || a.Address != address
 }
 
 // decodeHeader decodes RFC 2047 encoded headers
