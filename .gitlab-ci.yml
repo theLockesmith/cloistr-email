@@ -16,6 +16,9 @@ include:
   - project: 'coldforge/ci-templates'
     ref: main
     file: '/templates/frontend-smoke.yml'
+  - project: 'coldforge/ci-templates'
+    ref: main
+    file: '/templates/vuln-gate.yml'
 
 
 
@@ -113,3 +116,11 @@ test:ui:
     paths:
       - ui/node_modules/
     policy: pull-push
+
+# Red when a merge request adds a library with a known flaw. How to read it, and
+# how to let one pass: ci-templates, templates/vuln-gate.yml.
+vuln:go:
+  extends: .vuln-gate-go
+
+vuln:npm:
+  extends: .vuln-gate-npm
