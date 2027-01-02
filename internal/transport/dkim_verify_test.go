@@ -1,12 +1,19 @@
 package transport
 
 import (
+	"bytes"
 	"context"
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/x509"
+	"encoding/base64"
 	"errors"
 	"net"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/emersion/go-msgauth/dkim"
 	"go.uber.org/zap"
 )
 
@@ -32,6 +39,9 @@ func TestDKIMOfReceivedMail(t *testing.T) {
 	genuine := signed(bank, letter(from))
 	type lookup = func(context.Context, string) ([]string, error)
 	dns := func(_ context.Context, name string) ([]string, error) {
+		if strings.HasPrefix(name, "part._domainkey.bank.example") {
+			return []string{keys["part.bank.example"]}, nil
+		}
 		for d, record := range keys {
 			if strings.HasSuffix(strings.TrimSuffix(name, "."), "._domainkey."+d) {
 				return []string{record}, nil
@@ -42,22 +52,67 @@ func TestDKIMOfReceivedMail(t *testing.T) {
 	fails := func(e *net.DNSError) lookup {
 		return func(context.Context, string) ([]string, error) { return nil, e }
 	}
+	// unsigned is a good signature of the bank that leaves one header line out.
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pub, err := x509.MarshalPKIXPublicKey(&key.PublicKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keys["part.bank.example"] = "v=DKIM1; k=rsa; p=" + base64.StdEncoding.EncodeToString(pub)
+	unsigned := func(leave string) string {
+		names := slices.DeleteFunc([]string{"From", "To", "Date", "Subject", "Content-Type"}, func(n string) bool { return n == leave })
+		var out bytes.Buffer
+		if err := dkim.Sign(&out, bytes.NewReader(letter(from)), &dkim.SignOptions{Domain: "bank.example", Selector: "part", Signer: key, HeaderKeys: names}); err != nil {
+			t.Fatal(err)
+		}
+		return out.String()
+	}
+	lineOf := func(letter, name string) string {
+		i := strings.Index(letter, "\r\n"+name+": ") + 2
+		return letter[i : i+strings.Index(letter[i:], "\r\n")]
+	}
+	retyped := func(kind string) string {
+		l := unsigned("Content-Type")
+		return strings.Replace(l, lineOf(l, "Content-Type"), "Content-Type: "+kind, 1)
+	}
+	toReplaced := unsigned("To")
+	toReplaced = strings.Replace(toReplaced, lineOf(toReplaced, "To"), "To: Account locked, call 555 0100", 1)
+	file := func() string {
+		raw := "From: " + from + "\r\nTo: bob@cloistr.xyz\r\nSubject: Scan\r\nContent-Type: application/pdf; name=\"scan.pdf\"\r\n\r\nJVBERg==\r\n"
+		var out bytes.Buffer
+		if err := dkim.Sign(&out, strings.NewReader(raw), &dkim.SignOptions{Domain: "bank.example", Selector: "part", Signer: key, HeaderKeys: []string{"From", "To", "Subject", "Content-Type"}}); err != nil {
+			t.Fatal(err)
+		}
+		return out.String()
+	}
 	for name, c := range map[string]struct {
 		mail           string
 		dns            lookup
 		signed, broken bool
 	}{
-		"genuine":                    {genuine, dns, true, false},
-		"signed by somebody else":    {signed(evil, letter(from)), dns, false, false},
-		"text changed":               {genuine + "Another line.\r\n", dns, false, true},
-		"another subject on top":     {"Subject: Pay now\r\n" + genuine, dns, false, false},
-		"another sender on top":      {"From: boss@bank.example\r\n" + genuine, dns, false, false},
-		"another content type":       {"Content-Type: text/html\r\n" + genuine, dns, false, false},
-		"no signature":               {string(letter(from)), dns, false, false},
-		"DNS does not answer":        {genuine, fails(&net.DNSError{IsTimeout: true, IsTemporary: true}), false, false},
-		"no key":                     {genuine, fails(&net.DNSError{IsNotFound: true}), false, false},
-		"not a letter":               {"x", dns, false, false},
-		"a hundred strangers before": {strings.Repeat("DKIM-Signature: v=1\r\n", 100) + genuine, dns, false, false},
+		"genuine":                              {genuine, dns, true, false},
+		"signed by somebody else":              {signed(evil, letter(from)), dns, false, false},
+		"signed only in part (l=)":             {strings.Replace(genuine, "; d=bank.example", "; l=3; d=bank.example", 1), dns, false, false},
+		"subject not signed":                   {unsigned("Subject"), dns, false, false},
+		"type not signed, as by Proton":        {unsigned("Content-Type"), dns, true, false},
+		"made one file with words as a name":   {retyped(`application/pdf; name="Account locked, call 555 0100.pdf"`), dns, false, false},
+		"made one file, named by another line": {"Content-Disposition: attachment; filename=\"Account locked.pdf\"\r\n" + retyped("application/pdf"), dns, false, false},
+		"words in an added Cc":                 {"Cc: Account locked, call 555 0100\r\n" + unsigned("Content-Type"), dns, false, false},
+		"words instead of To":                  {toReplaced, dns, false, false},
+		"a signed file":                        {file(), dns, true, false},
+		"a signed file, name added":            {"Content-Disposition: attachment; filename=\"Account locked.pdf\"\r\n" + file(), dns, false, false},
+		"text changed":                         {genuine + "Another line.\r\n", dns, false, true},
+		"another subject on top":               {"Subject: Pay now\r\n" + genuine, dns, false, false},
+		"another sender on top":                {"From: boss@bank.example\r\n" + genuine, dns, false, false},
+		"another content type":                 {"Content-Type: text/html\r\n" + genuine, dns, false, false},
+		"no signature":                         {string(letter(from)), dns, false, false},
+		"DNS does not answer":                  {genuine, fails(&net.DNSError{IsTimeout: true, IsTemporary: true}), false, false},
+		"no key":                               {genuine, fails(&net.DNSError{IsNotFound: true}), false, false},
+		"not a letter":                         {"x", dns, false, false},
+		"a hundred strangers before":           {strings.Repeat("DKIM-Signature: v=1\r\n", 100) + genuine, dns, false, false},
 	} {
 		v := NewDKIMVerifier(zap.NewNop())
 		lookups := 0

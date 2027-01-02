@@ -76,7 +76,8 @@ func collectRefIDsNorm(inReplyTo, references *string) []string {
 // ComputeSenderCheck is what a received message shows about its sender, for the
 // address in From:
 //   - "nostr": a Nostr signature for the address
-//   - "domain": the address's own domain signed it (DKIM) or sent it (SPF)
+//   - "domain": the address's own domain signed it (DKIM)
+//   - "server": it came from a server of that domain (SPF), unsigned
 //   - "failed": that domain signed another message, or says the server that
 //     sent this one may not, and neither check passed
 //   - "none": nobody knows. Also when another domain signed: everybody can.
@@ -84,8 +85,10 @@ func ComputeSenderCheck(nostrVerified bool, spf *transport.SPFCheckResult, dkim 
 	switch {
 	case nostrVerified:
 		return "nostr"
-	case dkim.SignedFor(from), spf.Passed(from):
+	case dkim.SignedFor(from):
 		return "domain"
+	case spf.Passed(from):
+		return "server"
 	case dkim.BrokenFor(from), spf.Failed(from):
 		return "failed"
 	}
