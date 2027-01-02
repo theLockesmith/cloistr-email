@@ -727,26 +727,23 @@ func (p *InboundProcessor) storeForRecipient(ctx context.Context, parsed *Parsed
 	return nil
 }
 
-// parseAddressList parses a comma-separated list of email addresses
+// parseAddressList returns the addresses in a To or Cc line. What is none is left
+// out: the line may be anybody's words, and the page shows these as addresses.
 func parseAddressList(header string) []string {
-	addrs, err := mail.ParseAddressList(header)
-	if err != nil {
-		// Return the raw header split by comma
-		var result []string
-		for _, part := range strings.Split(header, ",") {
-			part = strings.TrimSpace(part)
-			if part != "" {
-				result = append(result, part)
-			}
+	var found []string
+	if addrs, err := mail.ParseAddressList(header); err == nil {
+		for _, a := range addrs {
+			found = append(found, a.Address)
 		}
-		return result
+		return found
 	}
-
-	result := make([]string, 0, len(addrs))
-	for _, addr := range addrs {
-		result = append(result, addr.Address)
+	// One bad entry must not cost the others.
+	for _, part := range strings.FieldsFunc(header, func(r rune) bool { return r == ',' || r == ';' }) {
+		if a, err := mail.ParseAddress(strings.TrimSpace(part)); err == nil {
+			found = append(found, a.Address)
+		}
 	}
-	return result
+	return found
 }
 
 // decodeHeader decodes RFC 2047 encoded headers
